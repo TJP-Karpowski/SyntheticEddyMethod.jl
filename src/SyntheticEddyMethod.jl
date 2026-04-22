@@ -7,7 +7,7 @@ using FFTW #For fast fourier transformation
 using Interpolations
 using DataFrames
 using XLSX
-
+using Random
 
 export tent_fun
 export step_fun

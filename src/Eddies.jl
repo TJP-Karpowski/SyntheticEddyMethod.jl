@@ -37,8 +37,8 @@ Virtual Volume box where the eddies are created.
  - Z_start::Float64
  - Z_end::Float64
 """
-mutable struct VirtualBox
-    σ::Vector{Float64} # 3 elements vector, to have different σ in different directions
+mutable struct VirtualBox{RNG<:AbstractRNG}
+    σ::Vector{Float64}
     N::Int64
     T::Float64
     shape_fun::Function
@@ -49,22 +49,22 @@ mutable struct VirtualBox
     Y_end::Float64
     Z_start::Float64
     Z_end::Float64
+    rng::RNG
 end
-
 #Virtual Box constructor
 """
 If not specified, in the x direction the dimension in from -σ to + σ
 """
-function VirtualBox(Y::Vector{Float64}, Z::Vector{Float64},  σ::Float64; shape_fun = tent_fun)
+function VirtualBox(Y::Vector{Float64}, Z::Vector{Float64},  σ::Float64; shape_fun = tent_fun,rng = Xoshiro(1234))
     X = [0.0]
-    VirtualBox(X, Y, Z, σ; shape_fun = shape_fun)
+    VirtualBox(X, Y, Z, σ; shape_fun = shape_fun,rng=rng)
 end
 
-function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64},  σ::Float64; shape_fun = tent_fun)
-    VirtualBox(X, Y, Z, [σ, σ, σ]; shape_fun = shape_fun)
+function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64},  σ::Float64; shape_fun = tent_fun, rng=Xoshiro(1234))
+    VirtualBox(X, Y, Z, [σ, σ, σ]; shape_fun = shape_fun,  rng=rng)
 end
 
-function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64},  σ::Vector{Float64}; shape_fun = tent_fun)
+function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64},  σ::Vector{Float64}; shape_fun = tent_fun, rng=Xoshiro(1234))
     X_start = X[1] - σ[1]
     X_end = X[end] + σ[1]
     Y_start = Y[1] - σ[2]
@@ -77,7 +77,7 @@ function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64}, 
     N = Int(round(Sₚ / Sₛ))
     V_b =  (Y_end - Y_start) * (Z_end - Z_start) * (X_end - X_start)
     T = 0.0 #Set the initialization time
-    VirtualBox(σ, N, T, shape_fun, V_b, X_start, X_end, Y_start, Y_end, Z_start, Z_end)
+    VirtualBox(σ, N, T, shape_fun, V_b, X_start, X_end, Y_start, Y_end, Z_start, Z_end, rng)
 end
 
 
@@ -90,7 +90,7 @@ Initialize Eddy position and intensity
 function initialize_eddies(Vbinfo::VirtualBox)
     SEMEddy = SemEddy[]
     for i =1:1:Vbinfo.N
-        ϵᵢ = rand((-1,1), 3)
+        ϵᵢ = rand(Vbinfo.rng,(-1,1), 3)
         xᵢ = new_rand_position(Vbinfo)
         push!(SEMEddy, SemEddy(i, Vbinfo.σ,  xᵢ,  ϵᵢ))
     end
@@ -123,9 +123,9 @@ end
 # 
 function new_rand_position(Vbinfo::VirtualBox)
 
-    xx = (rand() .- 0.5) .* (Vbinfo.X_end - Vbinfo.X_start) .+ (Vbinfo.X_end + Vbinfo.X_start) ./ 2 #Vbinfo.X_start 
-    yy = (rand() .- 0.5) .* (Vbinfo.Y_end - Vbinfo.Y_start) .+ (Vbinfo.Y_end + Vbinfo.Y_start) ./ 2
-    zz =(rand() .- 0.5) .* (Vbinfo.Z_end - Vbinfo.Z_start) .+ (Vbinfo.Z_end + Vbinfo.Z_start) ./ 2
+    xx = (rand(Vbinfo.rng) .- 0.5) .* (Vbinfo.X_end - Vbinfo.X_start) .+ (Vbinfo.X_end + Vbinfo.X_start) ./ 2 #Vbinfo.X_start 
+    yy = (rand(Vbinfo.rng) .- 0.5) .* (Vbinfo.Y_end - Vbinfo.Y_start) .+ (Vbinfo.Y_end + Vbinfo.Y_start) ./ 2
+    zz =(rand(Vbinfo.rng) .- 0.5) .* (Vbinfo.Z_end - Vbinfo.Z_start) .+ (Vbinfo.Z_end + Vbinfo.Z_start) ./ 2
 
     return[xx,yy,zz]
 end
@@ -143,7 +143,7 @@ function convect_eddy(dt::Float64, Eddy::SemEddy, U₀::Float64, Vbinfo::Virtual
         Eddy.xᵢ = [x_tmp, Eddy.xᵢ[2], Eddy.xᵢ[3]]
     else
         Eddy.xᵢ = new_rand_position(Vbinfo)
-        Eddy.ϵᵢ = rand((-1,1), 3)
+        Eddy.ϵᵢ = rand(Vbinfo.rng,(-1,1), 3)
     end
        
     return Eddy
