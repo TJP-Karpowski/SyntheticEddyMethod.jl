@@ -1,5 +1,5 @@
 """
-    compute_uSEM(vec_points::Vector{Vector{Float64}}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
+    compute_uSEM(vec_points::Vector{AbstractVector}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
 
 It computes the velocity fluctuations using the SEM. In order it computes
 - Each j-eddy is convected of a distance dt⋅U₀ in the x direction
@@ -11,7 +11,7 @@ It computes the velocity fluctuations using the SEM. In order it computes
 
 At the end the total contribution is rescaled by a factor B
 """
-function compute_uSEM(point::Vector{Float64}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
+function compute_uSEM(point::AbstractVector, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
     vec_rk = map(E -> compute_rk(point, E.xᵢ), Eddies)
     rk_σ = map((rk, E) -> rk ./ E.σ, vec_rk, Eddies)
     qσ = map((x, E) -> fσ(x, Vbinfo.shape_fun) .* E.ϵᵢ, rk_σ, Eddies)
@@ -26,17 +26,17 @@ function compute_uSEM(point::Vector{Float64}, Eddies::Vector{SemEddy}, Vbinfo::V
     return B .* contribution, Eddies
 end
 
-#compute_uSEM function for vec_points::Vector{Vector{Float64}}
-function compute_uSEM(vec_points::Vector{Vector{Float64}}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
+#compute_uSEM function for vec_points::Vector{AbstractVector}
+function compute_uSEM(vec_points::Vector{AbstractVector}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
     return map(x-> compute_uSEM(x, Eddies, Vbinfo, Re), vec_points)
 end
 
 """
-    compute_fluct(vec_points::Vector{Vector{Float64}}, dt::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM = false)
+    compute_fluct(vec_points::Vector{AbstractVector}, dt::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM = false)
 
 Compute the velocity fluctuations accordingly to the Reynolds Stress `Re`. It can be selected the DFSEM that impose also the divergence free condition.
 """
-function compute_fluct(point::Vector{Float64}, T::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM=false)
+function compute_fluct(point::AbstractVector, T::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM=false)
 
     #Convect Eddies
     if T > Vbinfo.T
@@ -58,7 +58,7 @@ function compute_fluct(point::Vector{Float64}, T::Float64, Eddies::Vector{SemEdd
     return u_
 end
 
-function compute_fluct(vec_points::Vector{Vector{Float64}}, dt::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM=false)
+function compute_fluct(vec_points::Vector{AbstractVector}, dt::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM=false)
     return map(x-> compute_fluct(x, dt, Eddies, U₀, Vbinfo, Re; DFSEM=DFSEM), vec_points)
 end
 
@@ -88,7 +88,7 @@ function verify_real_sqrt(k::Real, ev::Real)
 end
 
 #Compute the left side vector of the cross product in DFSEM
-function compute_α(RL::Vector{Float64}, epsi::Vector)
+function compute_α(RL::AbstractVector, epsi::Vector)
     alpha = RL .* epsi
     return alpha
 end
@@ -100,14 +100,14 @@ function compute_kp(Re::Matrix{Float64})
 end
 
 #Compute turbulent kinetic energy from the Reynols stress extracting the trace
-function compute_kp(eig_val::Vector{Float64})
+function compute_kp(eig_val::AbstractVector)
     k = 0.5 * sum(eig_val)
     return k
 end
 
 
 #Compute the distance between a point and the centre of the eddy
-function compute_rk(x::Vector{Float64}, xk::Vector{Float64})
+function compute_rk(x::AbstractVector, xk::AbstractVector)
     vec_rk = x - xk
 
     return vec_rk
@@ -115,7 +115,7 @@ end
 
 
 """
-    compute_uDFSEM(vec_points::Vector{Vector{Float64}}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
+    compute_uDFSEM(vec_points::Vector{AbstractVector}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
 
     It computes the velocity fluctuations using the DFSEM. In order it computes
 - Each j-eddy is convected of a distance dt⋅U₀ in the x direction
@@ -128,7 +128,7 @@ end
 
 At the end the total contribution is rescaled by a factor B
 """
-function compute_uDFSEM(point::Vector{Float64}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
+function compute_uDFSEM(point::AbstractVector, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
     # @assert Vbinfo.σ[1] ==  Vbinfo.σ[2] 
     # @assert  Vbinfo.σ[1] == Vbinfo.σ[3]
     if Vbinfo.shape_fun != DFSEM_fun
@@ -162,7 +162,7 @@ function compute_uDFSEM(point::Vector{Float64}, Eddies::Vector{SemEddy}, Vbinfo:
     return B .* (1 ./ (Vbinfo.N)^0.5) .* contribution, Eddies
 end
 
-#compute_uDFSEM function for vec_points::Vector{Vector{Float64}}
-function compute_uDFSEM(vec_points::Vector{Vector{Float64}}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
+#compute_uDFSEM function for vec_points::Vector{AbstractVector}
+function compute_uDFSEM(vec_points::Vector{AbstractVector}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
     return map(x-> compute_uDFSEM(x, Eddies, Vbinfo, Re), vec_points)
 end

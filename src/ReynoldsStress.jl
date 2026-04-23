@@ -107,7 +107,7 @@ function Reynolds_stress_tensor(a::Int,b::Int)
     Reynolds_stress_tensor(zeros(a,b),zeros(a,b),zeros(a,b),zeros(a,b),zeros(a,b),zeros(a,b))  
 end
 
-function Reynolds_stress_interpolator(yy::Vector{Float64},zz::Vector{Float64}, S::Reynolds_stress_tensor, dims::Tuple)
+function Reynolds_stress_interpolator(yy::AbstractVector,zz::AbstractVector, S::Reynolds_stress_tensor, dims::Tuple)
     if length(dims) == 2
         inter_points = (yy,zz)
         return Reynolds_stress_interpolator(LinearInterpolation(inter_points, S.UU), 
@@ -134,12 +134,12 @@ end
 
 
 """
-    Reynolds_stress_points(vec_points::Vector{Vector{Float64}}, A::Reynolds_stress_interpolator)
+    Reynolds_stress_points(vec_points::Vector{AbstractVector}, A::Reynolds_stress_interpolator)
 
 Create vec_A of type Vector{Matrix}, where length(vec_A) == length(vec_points)
 Each element is the cholesky decomposition of the Reynolds stress at the specific point
 """
-function Reynolds_stress_points(point::Vector{Float64}, Re_interp::Reynolds_stress_interpolator)
+function Reynolds_stress_points(point::AbstractVector, Re_interp::Reynolds_stress_interpolator)
     # vec_A = map(x ->Reynolds_stress_point(x, A), vec_points)
     # npoints= length(vec_points)
     # vec_A = Vector{Matrix}(undef,npoints)
@@ -154,12 +154,12 @@ function Reynolds_stress_points(point::Vector{Float64}, Re_interp::Reynolds_stre
 end
 
 """
-    Reynolds_stress_points(vec_points::Vector{Vector{Float64}}, A::Matrix{Float64})
+    Reynolds_stress_points(vec_points::Vector{AbstractVector}, A::Matrix{Float64})
     
 Create vec_A of type Vector{Matrix}, where length(vec_A) == length(vec_points)
 Each element is the cholesky decomposition of the Reynolds stress at the specific point.
 """
-function Reynolds_stress_points(point::Vector{Float64}, Re::Matrix{Float64})
+function Reynolds_stress_points(point::AbstractVector, Re::Matrix{Float64})
 
     # # vec_A = map(x -> A, vec_points )
     # npoints= length(vec_points)
@@ -172,11 +172,11 @@ function Reynolds_stress_points(point::Vector{Float64}, Re::Matrix{Float64})
 end
 
 """
-    Reynolds_stress_point(point::Vector{Float64}, Re::Reynolds_stress_interpolator)
+    Reynolds_stress_point(point::AbstractVector, Re::Reynolds_stress_interpolator)
 
 It gives the Reynolds stress for a specific point. It performs an interpolation using the information in Re.
 """
-function Reynolds_stress_point(pp::Vector{Float64}, Re::Reynolds_stress_interpolator)
+function Reynolds_stress_point(pp::AbstractVector, Re::Reynolds_stress_interpolator)
     y = pp[2]
     z = pp[3]
     if length(Re.dims)==1
