@@ -1,3 +1,24 @@
+
+abstract type AbstractReynoldsStress end
+
+
+"""
+    Reynolds_stress_tensor
+
+Struct hosting the Reynolds stress tensor informations
+"""
+struct ConstantReynoldsStress{T,MT<:AbstractMatrix{T}} <: AbstractReynoldsStress
+    tensor::MT
+    A::MT
+end
+@inline reynolds_stress_cholesky_decomp(model::ConstantReynoldsStress, x1,x2,x3, t) = model.A
+function ConstantReynoldsStress(R::AbstractMatrix{T}) where {T}
+    A = cholesky_decomposition(Matrix{T}(R))
+    return ConstantReynoldsStress{T, typeof(Matrix{T}(R))}(Matrix{T}(R), A)
+end
+
+
+
 """
     get_reynolds_stress_from_file(Re_file_info::String)
 
@@ -78,19 +99,8 @@ function get_unique_coordinates_from_file(Reinfo::DataFrame, dims::Tuple)
 end
 
 
-"""
-    Reynolds_stress_tensor
 
-Struct hosting the Reynolds stress tensor informations
-"""
-mutable struct Reynolds_stress_tensor
-    UU::Matrix{Float64}
-    VV::Matrix{Float64}
-    WW::Matrix{Float64}
-    UV::Matrix{Float64}
-    UW::Matrix{Float64}
-    VW::Matrix{Float64}
-end
+
 
 mutable struct Reynolds_stress_interpolator
     UU
@@ -107,7 +117,7 @@ function Reynolds_stress_tensor(a::Int,b::Int)
     Reynolds_stress_tensor(zeros(a,b),zeros(a,b),zeros(a,b),zeros(a,b),zeros(a,b),zeros(a,b))  
 end
 
-function Reynolds_stress_interpolator(yy::AbstractVector,zz::AbstractVector, S::Reynolds_stress_tensor, dims::Tuple)
+function Reynolds_stress_interpolator(yy::AbstractVector,zz::AbstractVector, S::AbstractMatrix, dims::Tuple)
     if length(dims) == 2
         inter_points = (yy,zz)
         return Reynolds_stress_interpolator(LinearInterpolation(inter_points, S.UU), 

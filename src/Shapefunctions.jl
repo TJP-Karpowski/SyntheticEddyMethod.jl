@@ -1,10 +1,14 @@
 using LinearAlgebra
 
 
-function fσ(x, shape_fun)
-    shape_fun(x)
-end
+abstract type AbstractShapeFunction end
 
+struct TentFunction <: AbstractShapeFunction end
+struct StepFunction <: AbstractShapeFunction end
+struct TruncatedGaussianFunction{T} <: AbstractShapeFunction
+    Cm::T
+end
+struct DFSEMFunction <: AbstractShapeFunction end
 
 """
     tent_fun(x)
@@ -13,19 +17,16 @@ Tent-like shape function. The domain of the function is [-1,1]x[-1,1]x[-1,1].\\
 It satisfy the normalization condition:\\
 ``\\int_{-1}^{1} fσ^2(x) dx = 1``
 """
-function tent_fun(x)
-    if abs(x[1]) <= 1 && abs(x[2]) <= 1 && abs(x[3]) <= 1
-        
-        return sqrt(1.5) * (1 - abs(x[1])) * 
-         sqrt(1.5) * (1 - abs(x[2])) *
-         sqrt(1.5) * (1 - abs(x[3]))
-    
+@inline function (shape::TentFunction)(x1, x2, x3)
+     if abs(x1) <= 1 && abs(x2) <= 1 && abs(x3) <= 1
+        c = sqrt(1.5)
+        return c * (1 - abs(x1)) *
+               c * (1 - abs(x2)) *
+               c * (1 - abs(x3))
     else
-        return 0
+        return zero(eltype(x1))
     end
 end
-
-
 
 """
     step_fun(x)
@@ -34,17 +35,13 @@ Step function. The domain of the function is [-1,1]x[-1,1]x[-1,1].\\
 It satisfy the normalization condition:\\
 ``\\int_{-1}^{1} fσ^2(x) dx = 1``
 """
-function step_fun(x)
-    if abs(x[1]) <= 1 && abs(x[2]) <= 1 && abs(x[3]) <= 1
-
-        return 1/sqrt(8)
+@inline function (shape::StepFunction)(x1, x2, x3)
+    if abs(x1) <= 1 && abs(x2) <= 1 && abs(x3) <= 1
+        return inv(sqrt(8))
     else
-        return 0
-        
-
+        return zero(eltype(x1))
     end
 end
-
 
 
 """
@@ -55,13 +52,14 @@ It satisfy the normalization condition:\\
 ``\\int_{-1}^{1} fσ^2(x) dx = 1``
 
 """
-function trunc_gauss_fun(x)
-    if abs(x[1]) <= 1 && abs(x[2]) <= 1 && abs(x[3]) <= 1 #
-        Cm = 1.301^3 #0.7511 #0.574872
-        return Cm*exp(-9*(x[1])^2/ 2)*exp(-9*(x[2])^2/ 2)*exp(-9*(x[3])^2/ 2)
+@inline function (shape::TruncatedGaussianFunction)(x1,x2,x3)
+    if abs(x1) <= 1 && abs(x2) <= 1 && abs(x3) <= 1
+        return shape.Cm *
+               exp(-9 * x1^2 / 2) *
+               exp(-9 * x2^2 / 2) *
+               exp(-9 * x3^2 / 2)
     else
-        return 0        
-
+        return zero(eltype(x1))
     end
 end
 
@@ -71,13 +69,15 @@ end
 
 Shape function specifically designed for using DFSEM.\\
 """
-function DFSEM_fun(rs::Float64)
-    if norm(rs) <= 1 
-
-        return  (sin(pi*rs)^2)*rs
+@inline function (shape::DFSEMFunction)(r::Real)
+    if abs(r) <= 1
+        return (sin(pi * r)^2) * r
     else
-        return 0
+        return zero(r)
     end
 end
 
 
+const tent_fun = TentFunction()
+const step_fun = StepFunction()
+const DFSEM_fun = DFSEMFunction()

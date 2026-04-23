@@ -11,26 +11,52 @@ It computes the velocity fluctuations using the SEM. In order it computes
 
 At the end the total contribution is rescaled by a factor B
 """
-function compute_uSEM(point::AbstractVector, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
-    vec_rk = map(E -> compute_rk(point, E.xᵢ), Eddies)
-    rk_σ = map((rk, E) -> rk ./ E.σ, vec_rk, Eddies)
-    qσ = map((x, E) -> fσ(x, Vbinfo.shape_fun) .* E.ϵᵢ, rk_σ, Eddies)
-    Ap = Reynolds_stress_points(point, Re)
-    uk = map(x -> Ap * x, qσ)
-    contribution = sum(uk)
+function compute_uSEM!(u, point, box)
+    u[1] = 0
+    u[2] = 0
+    u[3] = 0
 
-    σ_mean = Vbinfo.σ[1] * Vbinfo.σ[2] * Vbinfo.σ[3]
+    pos = box.eddies.positions
+    eps = box.eddies.intensities
+    σ   = box.eddy_length_scales
 
-    B = sqrt(Vbinfo.V_b / (σ_mean)) ./ (Vbinfo.N)^0.5
+    x1 = point[1]
+    x2 = point[2]
+    x3 = point[3]
 
-    return B .* contribution, Eddies
+    A = reynolds_stress_cholesky_decomp(box.reynolds_stress, x1, x2, x3, box.t)
+    for i in axes(pos, 2)
+        rk1 = x1 - pos[1, i]
+        rk2 = x2 - pos[2, i]
+        rk3 = x3 - pos[3, i]
+
+        ξ1 = rk1 / σ[1]
+        ξ2 = rk2 / σ[2]
+        ξ3 = rk3 / σ[3]
+
+        f = box.shape_fun(ξ1, ξ2, ξ3) 
+        q1 = f * eps[1, i]
+        q2 = f * eps[2, i]
+        q3 = f * eps[3, i]
+
+        u[1] +=  A[1,1] * q1 + A[1,2] * q2 + A[1,3] * q3
+        u[2] +=  A[2,1] * q1 + A[2,2] * q2 + A[2,3] * q3
+        u[3] +=  A[3,1] * q1 + A[3,2] * q2 + A[3,3] * q3
+    end
+
+    σ_mean = σ[1] * σ[2] * σ[3]
+    B = sqrt(box.V_b / σ_mean) / sqrt(size(pos, 2))
+    u[1] *= B
+    u[2] *= B
+    u[3] *= B
+    u[1] += mean_velocity(box.mean_velocity, x1,x2,x3, box.t)
+    return u
 end
 
-#compute_uSEM function for vec_points::Vector{AbstractVector}
-function compute_uSEM(vec_points::Vector{AbstractVector}, Eddies::Vector{SemEddy}, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator})
-    return map(x-> compute_uSEM(x, Eddies, Vbinfo, Re), vec_points)
+struct SemEddy
+    xᵢ::SVector{3,Float64}
+    ϵᵢ::SVector{3,Int8}
 end
-
 """
     compute_fluct(vec_points::Vector{AbstractVector}, dt::Float64, Eddies::Vector{SemEddy}, U₀::Float64, Vbinfo::VirtualBox, Re::Union{Matrix,Reynolds_stress_interpolator}; DFSEM = false)
 

@@ -3,22 +3,25 @@
 
 Abstract type defining an Eddy object.
 """
-abstract type AbstractEddy end
+abstract type AbstractEddies end
 
 """
-    SemEddy
+    SEMEddies
 
-It identify the properties of each eddy.
- - eddy_num::Int64     : Eddy identification number
- - σ::Vector{Float64}  : Eddy length scale
- - xᵢ::Vector{Float64} : Eddy's position in the computational box [x,y,z]
- - ϵᵢ::Vector{Float64}  : Eddy's intensity (+1 or -1) in [x,y,z]
+It identify the properties of the eddies used in the SEM method.\\
+ - positions::AbstractMatrix : Eddy's position in the computational box as 3xN Matrix
+ - intensities::AbstractMatrix{Int8}  : Eddy's intensity (+1 or -1) in [x,y,z]
 """
-mutable struct SemEddy <: AbstractEddy
-    eddy_num::Int64     # Eddy identification number
-    σ::Vector{Float64}  # Eddy length scale
-    xᵢ::Vector{Float64} # Eddy's position in the computational box [x,y,z]
-    ϵᵢ::Vector{Float64}  # Eddy's intensity (+1 or -1) in [x,y,z]
+struct SEMEddies{T, PT<:AbstractMatrix{T}, IT<:AbstractMatrix{Int8}} <: AbstractEddies
+    positions::PT
+    intensities::IT
+end
+
+
+function SEMEddies(N::Integer, ::Type{T}=Float64) where {T}
+    positions   = Matrix{T}(undef, 3, N)
+    intensities = Matrix{Int8}(undef, 3, N)
+    return SEMEddies{T, typeof(positions), typeof(intensities)}(positions, intensities)
 end
 
 
@@ -26,58 +29,168 @@ end
     VirtualBox
 
 Virtual Volume box where the eddies are created.
- - σ::Vector{Float64} : 3 elements vector, to have different σ in different directions
- - N::Int64 : number of eddies
- - shape_fun::Function : shape function
- - V_b::Float64 : volume of the virtual box
- - X_start::Float64
- - X_end::Float64
- - Y_start::Float64
- - Y_end::Float64
- - Z_start::Float64
- - Z_end::Float64
+ - eddy_length_scales::SVector{3,T} : 3 elements vector, to have different σ in different directions
+ - t::T : current time
+ - shape_fun::SF : shape function
+ - V_b::T : volume of the virtual box
+ - x_lim::NTuple{2,T} : limits in x direction (start, end)
+ - y_lim::NTuple{2,T} : limits in y direction (start, end)
+ - z_lim::NTuple{2,T} : limits in z direction (start, end)
+ - eddies::ED : eddies in the box
+ - rng::RNG : random number generator
+ - mean_velocity::MV : mean velocity
+ - reynolds_stress::RS : Reynolds stress
 """
-mutable struct VirtualBox{RNG<:AbstractRNG}
-    σ::Vector{Float64}
-    N::Int64
-    T::Float64
-    shape_fun::Function
-    V_b::Float64
-    X_start::Float64
-    X_end::Float64
-    Y_start::Float64
-    Y_end::Float64
-    Z_start::Float64
-    Z_end::Float64
+mutable struct VirtualBox{
+    T,
+    RNG<:AbstractRNG,
+    SF<:AbstractShapeFunction,
+    ED<:AbstractEddies,
+    MV<:AbstractMeanVelocity,
+    RS<:AbstractReynoldsStress
+}
+    eddy_length_scales::SVector{3,T}
+    t::T
+    shape_fun::SF
+    V_b::T
+    x_lim::NTuple{2,T}
+    y_lim::NTuple{2,T}
+    z_lim::NTuple{2,T}
+    eddies::ED
     rng::RNG
+    mean_velocity::MV
+    reynolds_stress::RS
 end
 #Virtual Box constructor
 """
 If not specified, in the x direction the dimension in from -σ to + σ
 """
-function VirtualBox(Y::Vector{Float64}, Z::Vector{Float64},  σ::Float64; shape_fun = tent_fun,rng = Xoshiro(1234))
-    X = [0.0]
-    VirtualBox(X, Y, Z, σ; shape_fun = shape_fun,rng=rng)
+function VirtualBox(
+    Y::AbstractVector{T},
+    Z::AbstractVector{T},
+    σ::T;
+    shape_fun = TentFunction(),
+    rng = Xoshiro(1234),
+    mean_velocity = ConstantMeanVelocity(one(T)),
+    reynolds_stress = nothing,
+) where {T<:Real}
+    X = T[zero(T)]
+    return VirtualBox(X, Y, Z, σ;
+                      shape_fun=shape_fun,
+                      rng=rng,
+                      mean_velocity=mean_velocity,
+                      reynolds_stress=reynolds_stress)
 end
 
-function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64},  σ::Float64; shape_fun = tent_fun, rng=Xoshiro(1234))
-    VirtualBox(X, Y, Z, [σ, σ, σ]; shape_fun = shape_fun,  rng=rng)
+function VirtualBox(
+    X::AbstractVector{T},
+    Y::AbstractVector{T},
+    Z::AbstractVector{T},
+    σ::T;
+    shape_fun = TentFunction(),
+    rng = Xoshiro(1234),
+    mean_velocity = ConstantMeanVelocity(one(T)),
+    reynolds_stress = nothing,
+) where {T<:Real}
+    σvec = SVector{3,T}(σ, σ, σ)
+    return VirtualBox(X, Y, Z, σvec;
+                      shape_fun=shape_fun,
+                      rng=rng,
+                      mean_velocity=mean_velocity,
+                      reynolds_stress=reynolds_stress)
 end
 
-function VirtualBox(X::Vector{Float64}, Y::Vector{Float64}, Z::Vector{Float64},  σ::Vector{Float64}; shape_fun = tent_fun, rng=Xoshiro(1234))
-    X_start = X[1] - σ[1]
-    X_end = X[end] + σ[1]
-    Y_start = Y[1] - σ[2]
-    Y_end = Y[end] + σ[2]
-    Z_start = Z[1] - σ[3]
-    Z_end = Z[end] + σ[3]
-    #Define a suitable Law For defining Sp for longer domains
-    Sₚ = (Y_end - Y_start) * (Z_end - Z_start) * ((X_end - X_start)/ (2*σ[1]))^(1)
-    Sₛ = σ[2] * σ[3]  #Eddy surface on the XY Plane
-    N = Int(round(Sₚ / Sₛ))
-    V_b =  (Y_end - Y_start) * (Z_end - Z_start) * (X_end - X_start)
-    T = 0.0 #Set the initialization time
-    VirtualBox(σ, N, T, shape_fun, V_b, X_start, X_end, Y_start, Y_end, Z_start, Z_end, rng)
+function VirtualBox(
+    X::AbstractVector{T},
+    Y::AbstractVector{T},
+    Z::AbstractVector{T},
+    σ::SVector{3,T};
+    shape_fun = TentFunction(),
+    rng = Xoshiro(1234),
+    mean_velocity = ConstantMeanVelocity(one(T)),
+    reynolds_stress = nothing,
+) where {T<:Real}
+
+    x_lim = (X[begin] - σ[1], X[end] + σ[1])
+    y_lim = (Y[begin] - σ[2], Y[end] + σ[2])
+    z_lim = (Z[begin] - σ[3], Z[end] + σ[3])
+
+    S_p = (y_lim[2] - y_lim[1]) *
+          (z_lim[2] - z_lim[1]) *
+          ((x_lim[2] - x_lim[1]) / (2 * σ[1]))
+
+    S_s = σ[2] * σ[3]
+    N   = Int(round(S_p / S_s))
+
+    V_b = (x_lim[2] - x_lim[1]) *
+          (y_lim[2] - y_lim[1]) *
+          (z_lim[2] - z_lim[1])
+
+    eddies = SEMEddies(N, T)
+
+    if reynolds_stress === nothing
+        # placeholder identity-based default; probably replaced in higher-level constructor
+        Re = Matrix{T}(I, 3, 3)
+        reynolds_stress = ConstantReynoldsStress(Re)
+    end
+
+    box = VirtualBox{
+        T,
+        typeof(rng),
+        typeof(shape_fun),
+        typeof(eddies),
+        typeof(mean_velocity),
+        typeof(reynolds_stress)
+    }(
+        σ,
+        zero(T),
+        shape_fun,
+        V_b,
+        x_lim,
+        y_lim,
+        z_lim,
+        eddies,
+        rng,
+        mean_velocity,
+        reynolds_stress,
+    )
+    initialize_eddies!(box)
+    return box
+end
+
+
+function VirtualBox(
+    X::AbstractVector{T},
+    Y::AbstractVector{T},
+    Z::AbstractVector{T},
+    σ::SVector{3,T},
+    U0::T,
+    TI::T;
+    turbulence_type = :hom_is,
+    shape_fun = TentFunction(),
+    rng = Xoshiro(1234),
+) where {T<:Real}
+
+    mean_velocity = ConstantMeanVelocity(U0)
+
+    reynolds_stress =
+        if turbulence_type == :hom_is
+            u_p = (U0 * TI)^2
+            ConstantReynoldsStress(T[u_p 0   0;
+                                     0   u_p 0;
+                                     0   0   u_p])
+        else
+            error("Only turbulence_type = :hom_is is currently supported")
+        end
+
+    box = VirtualBox(X, Y, Z, σ;
+                     shape_fun=shape_fun,
+                     rng=rng,
+                     mean_velocity=mean_velocity,
+                     reynolds_stress=reynolds_stress)
+
+    initialize_eddies!(box)
+    return box
 end
 
 
@@ -87,64 +200,65 @@ end
 
 Initialize Eddy position and intensity
 """
-function initialize_eddies(Vbinfo::VirtualBox)
-    SEMEddy = SemEddy[]
-    for i =1:1:Vbinfo.N
-        ϵᵢ = rand(Vbinfo.rng,(-1,1), 3)
-        xᵢ = new_rand_position(Vbinfo)
-        push!(SEMEddy, SemEddy(i, Vbinfo.σ,  xᵢ,  ϵᵢ))
+function initialize_eddies!(box::VirtualBox)
+    pos = box.eddies.positions
+    eps = box.eddies.intensities
+    rng = box.rng
+
+    x_range = box.x_lim[2] - box.x_lim[1]
+    y_range = box.y_lim[2] - box.y_lim[1]
+    z_range = box.z_lim[2] - box.z_lim[1]
+    @inbounds for i in axes(pos, 2)
+        pos[1, i] = rand(rng) * x_range + box.x_lim[1]
+        pos[2, i] = rand(rng) * y_range + box.y_lim[1]
+        pos[3, i] = rand(rng) * z_range + box.z_lim[1]
+
+        eps[1, i] = rand(rng, Bool) ? Int8(1) : Int8(-1)
+        eps[2, i] = rand(rng, Bool) ? Int8(1) : Int8(-1)
+        eps[3, i] = rand(rng, Bool) ? Int8(1) : Int8(-1)
     end
-    return SEMEddy
+
+    return box
 end
 
 
-function initialize_eddies(U₀::Real, TI::Float64, Vboxinfo::VirtualBox; turbulence_type= :hom_is)
-
-    u_p = (U₀ * TI)^2
-    
-    if turbulence_type == :hom_is #homogeneous and isotropic
-        Re_stress = collect(I(3).*u_p)
-    
-    else
-        "Here if you want to implement different type of turbulence"
-        error("Turbulence type supported :hom_is")
-    end
-    
-    Eddies = initialize_eddies(Vboxinfo)
-    
-    return Re_stress, Eddies    
-end
-
-
-# 
-#     new_rand_position(Vbinfo::VirtualBox)
-
-# It computes a random position inside the Virtual Box volume.
-# 
-function new_rand_position(Vbinfo::VirtualBox)
-
-    xx = (rand(Vbinfo.rng) .- 0.5) .* (Vbinfo.X_end - Vbinfo.X_start) .+ (Vbinfo.X_end + Vbinfo.X_start) ./ 2 #Vbinfo.X_start 
-    yy = (rand(Vbinfo.rng) .- 0.5) .* (Vbinfo.Y_end - Vbinfo.Y_start) .+ (Vbinfo.Y_end + Vbinfo.Y_start) ./ 2
-    zz =(rand(Vbinfo.rng) .- 0.5) .* (Vbinfo.Z_end - Vbinfo.Z_start) .+ (Vbinfo.Z_end + Vbinfo.Z_start) ./ 2
-
-    return[xx,yy,zz]
-end
 
 
 """
-    convect_eddy(dt::Float64, Eddy::SemEddy, U₀::Float64, σ::Vector{Float64}, Vbinfo::VirtualBox)
+    convect_eddy!(box::VirtualBox, dt::Real)
 
-The eddies are convected, shifted in the `x` direction of a distance `dt * U₀`.\\
+The eddies are convected, shifted in the `x` direction of a distance `dt * mean_velocity(box.mean_velocity, x1, x2, x3, t)`.\\
 If one eddy exits the Virtual Box, it is re-generated randomly inside the Virtual Box.
 """
-function convect_eddy(dt::Float64, Eddy::SemEddy, U₀::Float64, Vbinfo::VirtualBox)
-    x_tmp = Eddy.xᵢ[1] + dt * U₀
-    if x_tmp < Vbinfo.X_end
-        Eddy.xᵢ = [x_tmp, Eddy.xᵢ[2], Eddy.xᵢ[3]]
-    else
-        Eddy.xᵢ = new_rand_position(Vbinfo)
-        Eddy.ϵᵢ = rand(Vbinfo.rng,(-1,1), 3)
+function convect_eddies!(box::VirtualBox,dt::Real)
+
+    pos = box.eddies.positions
+    eps = box.eddies.intensities
+    rng = box.rng
+
+    x_min, x_max = box.x_lim
+    y_min, y_max = box.y_lim
+    z_min, z_max = box.z_lim
+
+    x_range = x_max - x_min
+    y_range = y_max - y_min
+    z_range = z_max - z_min
+
+   @inbounds for i in axes(pos, 2)
+        u = mean_velocity(box.mean_velocity, pos[1, i], pos[2, i], pos[3, i], box.t)
+        pos[1, i] += dt * u
+
+        if pos[1, i] > x_max
+            pos[1, i] = rand(rng) * x_range + x_min
+            pos[2, i] = rand(rng) * y_range + y_min
+            pos[3, i] = rand(rng) * z_range + z_min
+
+            eps[1, i] = rand(rng, Bool) ? Int8(1) : Int8(-1)
+            eps[2, i] = rand(rng, Bool) ? Int8(1) : Int8(-1)
+            eps[3, i] = rand(rng, Bool) ? Int8(1) : Int8(-1)
+        end
     end
-       
-    return Eddy
+
+    box.t += dt
+    return nothing
 end

@@ -8,12 +8,13 @@ using Interpolations
 using DataFrames
 using XLSX
 using Random
+using StaticArrays
 
 export tent_fun
 export step_fun
 export trunc_gauss_fun
 export DFSEM_fun
-export fσ
+export DFSEMFunction, TentFunction, StepFunction, TruncatedGaussianFunction
 include("Shapefunctions.jl")
 
 export cholesky_decomposition
@@ -24,13 +25,20 @@ export Reynolds_stress_tensor
 export get_reynolds_stress_from_file
 export Reynolds_stress_point
 export Reynolds_stress_points
+export ConstantReynoldsStress, AbstractReynoldsStress
 include("ReynoldsStress.jl")
+
+export AbstractMeanVelocity
+export ConstantMeanVelocity
+include("meanVelocityProfile.jl")
 
 export AbstractEddy
 export SemEddy
 export VirtualBox
 export convect_eddy
 export initialize_eddies
+
+export convect_eddies!, initialize_eddies!
 include("Eddies.jl")
 
 export compute_fluct
@@ -40,6 +48,8 @@ export compute_rk
 export compute_RL
 export compute_α
 export compute_kp
+
+export compute_uSEM!
 include("Fluctuations.jl")
 
 export create_vector_points
