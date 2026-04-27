@@ -23,8 +23,8 @@ function SEMEddies(N::Integer, ::Type{T}=Float64) where {T}
     intensities = Matrix{Int8}(undef, 3, N)
     return SEMEddies{T, typeof(positions), typeof(intensities)}(positions, intensities)
 end
-
-
+Base.length(eddies::SEMEddies) = size(eddies.positions, 2)
+Base.eachindex(eddies::SEMEddies) = axes(eddies.positions, 2)
 """
     VirtualBox
 
