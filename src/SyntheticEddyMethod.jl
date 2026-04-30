@@ -20,17 +20,19 @@ include("Shapefunctions.jl")
 export cholesky_decomposition
 include("Decomposition.jl")
 
+
+
+export AbstractMeanVelocity, ConstantMeanVelocity, OpenBLProfile, mean_velocity
+include("meanVelocityProfile.jl")
+
+
 export Reynolds_stress_interpolator
 export Reynolds_stress_tensor
 export get_reynolds_stress_from_file
 export Reynolds_stress_point
 export Reynolds_stress_points
-export ConstantReynoldsStress, AbstractReynoldsStress
+export ConstantReynoldsStress, AbstractReynoldsStress, reynolds_stress_cholesky_decomp, OpenBLReynoldsStress
 include("ReynoldsStress.jl")
-
-export AbstractMeanVelocity
-export ConstantMeanVelocity
-include("meanVelocityProfile.jl")
 
 export AbstractEddy
 export SemEddy
