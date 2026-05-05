@@ -1,82 +1,38 @@
 abstract type AbstractMeanVelocity end
 
-struct ConstantMeanVelocity{T} <: AbstractMeanVelocity
-    U::T
+struct ConstantMeanVelocity{T,VT<:SVector{3,T}} <: AbstractMeanVelocity
+    U::VT
 end
 @inline mean_velocity(model::ConstantMeanVelocity, x, t) = model.U
 @inline mean_velocity(model::ConstantMeanVelocity, x1, x2, x3, t) = model.U
+function ConstantMeanVelocity(U::T) where {T} 
+    return ConstantMeanVelocity(SVector{3,T}(U, 0.0, 0.0))
+    
+end
 
 
-
-struct OpenBLProfile{T} <: AbstractMeanVelocity
-    Uinf::T
+struct InterpolatedChannelMeanVelocity{I,T}  <: AbstractMeanVelocity
+    interpolation::I
     delta::T
-    nu::T
-    utau::T
-    Redelt::T
-    Retau::T
-    kappa::T
-    B::T
-    yplus_switch::T
-    yplus_cap::T
 end
 
-function solve_Retau_from_Redelt(Redelt; kappa=0.41, B=5.2, tol=1e-10, maxiter=100)
-    # Redelt = Retau * Uinf_plus
-    # Uinf_plus = (1/kappa) log(Retau) + B
-    f(Retau) = Retau * ((1 / kappa) * log(Retau) + B) - Redelt
+function (profile::InterpolatedChannelMeanVelocity)(y)
+    # Assumes channel y ∈ [-δ, δ]
+    η = 1 - abs(y / profile.delta)
+    η = clamp(η, 0, 1)
 
-    lo = one(float(Redelt))
-    hi = float(Redelt)
-
-    while f(hi) < 0
-        hi *= 2
-    end
-
-    for _ in 1:maxiter
-        mid = (lo + hi) / 2
-        if abs(f(mid)) < tol
-            return mid
-        elseif f(mid) > 0
-            hi = mid
-        else
-            lo = mid
-        end
-    end
-
-    return (lo + hi) / 2
+    return profile.interpolation(η)
 end
+function InterpolatedChannelMeanVelocity(delta::T,
+                                        y::AbstractVector{T},
+                                        u::AbstractVector{T}) where {T}
+    @assert length(y) == length(u)
+    @assert issorted(y)
 
-function OpenBLProfile(Redelt; Uinf=1.0, delta=1.0, kappa=0.41, B=5.2)
-    Retau = solve_Retau_from_Redelt(Redelt; kappa, B)
-    nu = Uinf * delta / Redelt
-    utau = Retau * nu / delta
+    itp = linear_interpolation(y, u; extrapolation_bc = Flat())
 
-    # Viscous/log-law intersection, approximately y_plus ≈ 11
-    yplus_switch = 11.0
-
-    Ucap_plus = 0.999 * Uinf / utau
-
-    # y_plus where log-law reaches 99.9% Uinf
-    yplus_cap = exp(kappa * (Ucap_plus - B))
-
-    return OpenBLProfile(
-        Uinf, delta, nu, utau, Redelt, Retau, kappa, B,
-        yplus_switch, yplus_cap
-    )
+    return InterpolatedChannelMeanVelocity{typeof(itp), T}(itp, delta)
 end
-
-
-@inline mean_velocity(model::OpenBLProfile, x1, x2, x3, t) = begin
-    y = max(x2, zero(x2))
-    yplus = y * model.utau / model.nu
-
-    Uplus =
-        if yplus < model.yplus_switch
-            yplus
-        else
-            (1 / model.kappa) * log(yplus) + model.B
-        end
-
-    return min(model.utau * Uplus, model.Uinf)
+@inline function mean_velocity(model::InterpolatedChannelMeanVelocity, x1, x2, x3, t) 
+   return SVector(model(x2), 0.0, 0.0)
 end

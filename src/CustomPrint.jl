@@ -1,4 +1,4 @@
-function Base.show(io::IO, obj::Union{SemEddy,VirtualBox}) 
+function Base.show(io::IO, obj::Union{VirtualBox}) 
     get_type = typeof(obj)
     print(io, "$(get_type)\n") 
     for fname in fieldnames(get_type)

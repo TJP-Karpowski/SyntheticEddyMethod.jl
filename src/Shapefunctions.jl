@@ -62,6 +62,9 @@ It satisfy the normalization condition:\\
         return zero(eltype(x1))
     end
 end
+function TruncatedGaussianFunction()
+    return TruncatedGaussianFunction(1.301^3) # normalization constant for 3D truncated Gaussian with σ=1/3 
+end
 
 
 """

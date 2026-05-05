@@ -6,14 +6,11 @@ using Statistics
 using FFTW #For fast fourier transformation
 using Interpolations
 using DataFrames
-using XLSX
 using Random
 using StaticArrays
+using DelimitedFiles
+using Downloads
 
-export tent_fun
-export step_fun
-export trunc_gauss_fun
-export DFSEM_fun
 export DFSEMFunction, TentFunction, StepFunction, TruncatedGaussianFunction
 include("Shapefunctions.jl")
 
@@ -22,41 +19,28 @@ include("Decomposition.jl")
 
 
 
-export AbstractMeanVelocity, ConstantMeanVelocity, OpenBLProfile, mean_velocity
+export AbstractMeanVelocity, ConstantMeanVelocity, InterpolatedChannelMeanVelocity, mean_velocity
 include("meanVelocityProfile.jl")
 
 
-export Reynolds_stress_interpolator
-export Reynolds_stress_tensor
-export get_reynolds_stress_from_file
-export Reynolds_stress_point
-export Reynolds_stress_points
-export ConstantReynoldsStress, AbstractReynoldsStress, reynolds_stress_cholesky_decomp, OpenBLReynoldsStress
+
+export ConstantReynoldsStress, AbstractReynoldsStress, reynolds_stress_cholesky_decomp,
+ InterpolatedChannelReynoldsStressTensor, reynolds_stress_left_vector, reynolds_stress_tensor
 include("ReynoldsStress.jl")
 
-export AbstractEddy
-export SemEddy
-export VirtualBox
-export convect_eddy
-export initialize_eddies
 
-export convect_eddies!, initialize_eddies!
+export VirtualBox, convect_eddies!, initialize_eddies!
 include("Eddies.jl")
 
-export compute_fluct
-export compute_uSEM
-export compute_uDFSEM
-export compute_rk
-export compute_RL
-export compute_α
-export compute_kp
 
-export compute_uSEM!
+export compute_uSEM!, compute_uDFSEM!
 include("Fluctuations.jl")
 
 export create_vector_points
 export compute_Ek
 export fft_from_signal
+export ChannelDataMoser, moser_channel_mean_profile_filename, load_moser_channel_profile, moser_channel_mean_profile_url
+export moser_channel_reynolds_stress_filename, moser_channel_reynolds_stress_url, load_moser_channel_reynolds_stress_tensor
 include("Utilities.jl")
 
 include("CustomPrint.jl")

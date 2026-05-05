@@ -245,8 +245,14 @@ function convect_eddies!(box::VirtualBox,dt::Real)
     z_range = z_max - z_min
 
    @inbounds for i in axes(pos, 2)
-        u = mean_velocity(box.mean_velocity, pos[1, i], pos[2, i], pos[3, i], box.t)
-        pos[1, i] += dt * u
+        U = mean_velocity(
+            box.mean_velocity,
+            pos[1, i], pos[2, i], pos[3, i],
+            box.t,
+        )
+        pos[1, i] += dt * U[1]
+        pos[2, i] += dt * U[2]
+        pos[3, i] += dt * U[3]
 
         if pos[1, i] > x_max
             pos[1, i] = rand(rng) * x_range + x_min

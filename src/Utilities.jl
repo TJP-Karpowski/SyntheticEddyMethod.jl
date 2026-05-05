@@ -104,3 +104,131 @@ end
 function compute_Ek(U::Vector{Vector{Float64}}, U₀::Float64)
     return map(x->compute_Ek(x, U₀), U )
 end
+
+
+
+u_tau_Channel_Moser = Dict( 
+    180 => 6.37309e-02,
+    550 =>  5.43496e-02,
+    1000 => 5.00256e-2,
+    2000 => 4.58794e-02,
+    5200 => 4.14872e-02,       
+            )
+
+nu_texas_Channel_Moser = Dict(   
+            1000 => 5.00000e-05,
+            5200 => 8.00000e-06,
+            550 =>  1.00000e-04,
+            2000 => 2.30000e-05,
+            180 => 3.50000e-04
+          )
+
+Re_real_Channel_Moser = Dict(   
+        1000 => 1000.512,
+        5200 => 5185.897,
+        550 =>  543.496,
+        2000 => 1994.756,
+        180 => 182.088
+)
+ChannelDataMoser = Dict(
+    Re => Dict(
+        "Re_b" => Re_real_Channel_Moser[Re],
+        "u_τ" => u_tau_Channel_Moser[Re],
+        "nu" => nu_texas_Channel_Moser[Re]
+    )
+    for Re in keys(u_tau_Channel_Moser)
+)
+
+const MOSER_CHANNEL_BASE_URL =
+    "https://turbulence.oden.utexas.edu/channel2015/data"
+const MOSER_CHANNEL_RETAU_IDS = (180, 550, 1000, 2000, 5200)
+
+function moser_channel_mean_profile_filename(re_tau_id::Integer)
+    if re_tau_id ∉ MOSER_CHANNEL_RETAU_IDS
+        error("Unsupported Moser/Lee channel Re_tau id $re_tau_id. " *
+              "Available ids are $(MOSER_CHANNEL_RETAU_IDS).")
+    end
+
+    return "LM_Channel_$(lpad(re_tau_id, 4, '0'))_mean_prof.dat"
+end
+
+function moser_channel_mean_profile_url(re_tau_id::Integer)
+    filename = moser_channel_mean_profile_filename(re_tau_id)
+    return "$MOSER_CHANNEL_BASE_URL/$filename"
+end
+
+function load_moser_channel_profile(;
+    re_tau_id = 1000,
+    filename = moser_channel_mean_profile_filename(re_tau_id),
+    cache_directory = @__DIR__,
+    delta = 1.0,
+    velocity_scaling = :physical,
+)
+    filepath = joinpath(cache_directory, filename)
+
+    if !isfile(filepath)
+        Downloads.download(moser_channel_mean_profile_url(re_tau_id), filepath)
+    end
+
+    data = readdlm(filepath, comments = true, comment_char = '%')
+
+    y_over_delta = data[:, 1]
+    u_plus       = data[:, 3]
+
+
+    u_mean =
+        if velocity_scaling == :plus
+            u_plus
+        elseif velocity_scaling == :physical
+             ChannelDataMoser[re_tau_id]["u_τ"] .* u_plus
+        else
+            error("Unknown velocity_scaling = $velocity_scaling")
+        end
+
+    return InterpolatedChannelMeanVelocity(delta, y_over_delta, u_mean)
+end
+
+function moser_channel_reynolds_stress_filename(re_tau_id::Integer)
+    if re_tau_id ∉ MOSER_CHANNEL_RETAU_IDS
+        error("Unsupported Moser/Lee channel Re_tau id $re_tau_id. " *
+              "Available ids are $(MOSER_CHANNEL_RETAU_IDS).")
+    end
+
+    return "LM_Channel_$(lpad(re_tau_id, 4, '0'))_vel_fluc_prof.dat"
+end
+
+function moser_channel_reynolds_stress_url(re_tau_id::Integer)
+    filename = moser_channel_reynolds_stress_filename(re_tau_id)
+    return "$MOSER_CHANNEL_BASE_URL/$filename"
+end
+
+function load_moser_channel_reynolds_stress_tensor(;
+    re_tau_id = 1000,
+    filename = moser_channel_reynolds_stress_filename(re_tau_id),
+    cache_directory = @__DIR__,
+    delta = 1.0,
+    velocity_scaling = :physical,
+)
+    filepath = joinpath(cache_directory, filename)
+
+    if !isfile(filepath)
+        Downloads.download(moser_channel_reynolds_stress_url(re_tau_id), filepath)
+    end
+
+    data = readdlm(filepath, comments = true, comment_char = '%')
+
+    y_over_delta = data[:, 1]
+    rst_plus = data[:, 3:8]
+
+    rst =
+        if velocity_scaling == :plus
+            rst_plus
+        elseif velocity_scaling == :physical
+            uτ = ChannelDataMoser[re_tau_id]["u_τ"]
+            uτ^2 .* rst_plus
+        else
+            error("Unknown velocity_scaling = $velocity_scaling")
+        end
+
+    return InterpolatedChannelReynoldsStressTensor(delta, y_over_delta, rst)
+end
