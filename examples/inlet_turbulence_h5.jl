@@ -33,14 +33,20 @@ const TI  = 0.054               # turbulence intensity (5.4 %)
 const u_rms = U0 * TI           # 0.54 m/s  →  u'^2 = 0.2916 m²/s²
 
 # ---------------------------------------------------------------------------
-# SEM parameters
+# SEM parameters – multi-scale cascade
+#   σ_min: smallest eddies (~1 mm, viscous/buffer layer)
+#   σ_max: largest eddies (~10 % of domain height)
+#   n_scales: number of log-spaced scale levels
+#   energy_spectrum: :kolmogorov → N_m ∝ σ_m^{-4/3} so E_m ∝ σ_m^{5/3}
 # ---------------------------------------------------------------------------
-const σ = 0.025                 # eddy length scale (m), ~10 % of domain height
+const σ_min = 0.002             # m  – smallest eddy length scale
+const σ_max = 0.025             # m  – largest  eddy length scale (~10 % of H)
+const n_scales = 6              # discrete scale levels (log-spaced)
 
 # ---------------------------------------------------------------------------
 # Sampling grid on the inlet plane
 # ---------------------------------------------------------------------------
-const ny, nz = 50, 20           # grid resolution; adjust to match OF mesh density
+const ny, nz = 200, 50           # grid resolution; adjust to match OF mesh density
 Y = collect(range(y_min, y_max; length=ny))
 Z = collect(range(z_min, z_max; length=nz))
 
@@ -70,19 +76,24 @@ R_ij = Float64[u_rms^2  0        0;
 reynolds_stress = ConstantReynoldsStress(R_ij)
 
 # ---------------------------------------------------------------------------
-# VirtualBox centred at the inlet plane
+# Multi-scale VirtualBox: single box, eddies at 6 log-spaced scales,
+# Kolmogorov-weighted density so E_m ∝ σ_m^{5/3}
 # ---------------------------------------------------------------------------
 box = VirtualBox(
-    [x_inlet], Y, Z, Float64(σ);
-    mean_velocity  = mean_vel,
+    [x_inlet], Y, Z, (σ_min, σ_max);
+    n_scales        = n_scales,
+    energy_spectrum = :kolmogorov,
+    mean_velocity   = mean_vel,
     reynolds_stress = reynolds_stress,
 )
+println("Multi-scale box: $(length(box.eddies)) eddies across $n_scales scales ",
+        "($(σ_min*1e3) – $(σ_max*1e3) mm)")
 
 # ---------------------------------------------------------------------------
 # Time discretisation
 # ---------------------------------------------------------------------------
-const dt      = 0.001           # s  (Δt ≈ σ / U0 = 0.0025 s is the SEM CFL criterion)
-const n_steps = 1000            # 1 s of data at dt = 0.001 s
+const dt      = 1e-4            # s  (dt ≈ σ_min / U0 = 2e-4 s is the SEM CFL at smallest scale)
+const n_steps = 500             # total simulation time = n_steps * dt
 
 # ---------------------------------------------------------------------------
 # Export

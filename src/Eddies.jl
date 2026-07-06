@@ -15,13 +15,15 @@ It identify the properties of the eddies used in the SEM method.\\
 struct SEMEddies{T, PT<:AbstractMatrix{T}, IT<:AbstractMatrix{Int8}} <: AbstractEddies
     positions::PT
     intensities::IT
+    length_scales::PT
 end
 
 
 function SEMEddies(N::Integer, ::Type{T}=Float64) where {T}
     positions   = Matrix{T}(undef, 3, N)
     intensities = Matrix{Int8}(undef, 3, N)
-    return SEMEddies{T, typeof(positions), typeof(intensities)}(positions, intensities)
+    length_scales = Matrix{T}(undef, 3, N)
+    return SEMEddies{T, typeof(positions), typeof(intensities)}(positions, intensities, length_scales)
 end
 Base.length(eddies::SEMEddies) = size(eddies.positions, 2)
 Base.eachindex(eddies::SEMEddies) = axes(eddies.positions, 2)
@@ -49,7 +51,6 @@ mutable struct VirtualBox{
     MV<:AbstractMeanVelocity,
     RS<:AbstractReynoldsStress
 }
-    eddy_length_scales::SVector{3,T}
     t::T
     shape_fun::SF
     V_b::T
@@ -127,6 +128,9 @@ function VirtualBox(
           (z_lim[2] - z_lim[1])
 
     eddies = SEMEddies(N, T)
+    for i in axes(eddies.length_scales, 2)
+        eddies.length_scales[:, i] .= σ
+    end
 
     if reynolds_stress === nothing
         # placeholder identity-based default; probably replaced in higher-level constructor
@@ -142,7 +146,6 @@ function VirtualBox(
         typeof(mean_velocity),
         typeof(reynolds_stress)
     }(
-        σ,
         zero(T),
         shape_fun,
         V_b,
@@ -156,6 +159,140 @@ function VirtualBox(
     )
     initialize_eddies!(box)
     return box
+end
+
+
+"""
+    VirtualBox(X, Y, Z, (σ_min, σ_max); n_scales, energy_spectrum, ...)
+
+Multi-scale constructor.  Eddies are split across `n_scales` log-spaced length
+scales from `σ_min` to `σ_max`.  The box extents are set by `σ_max`; the number
+of eddies at each scale follows the chosen `energy_spectrum`:
+
+| `energy_spectrum` | `N_m` scaling | resulting `E_m` per scale |
+|:------------------|:--------------|:--------------------------|
+| `:kolmogorov`     | σ_m^{-4/3}   | ∝ σ_m^{5/3} (Kolmogorov inertial range) |
+| `:standard`       | σ_m^{-2}     | ∝ σ_m  (original single-scale SEM density) |
+| `:uniform`        | σ_m^{-3}     | equal energy per decade    |
+
+The total Reynolds stress is still exactly `reynolds_stress` regardless of choice
+because the existing `B = sqrt(V_b/(N·mean(σ³)))` normalization in `compute_uSEM!`
+accounts for the mixed-size eddy population automatically.
+"""
+function VirtualBox(
+    X::AbstractVector{T},
+    Y::AbstractVector{T},
+    Z::AbstractVector{T},
+    σ_range::NTuple{2,T};
+    n_scales::Int    = 5,
+    energy_spectrum::Symbol = :kolmogorov,
+    shape_fun        = TentFunction(),
+    rng              = Xoshiro(1234),
+    mean_velocity    = ConstantMeanVelocity(one(T)),
+    reynolds_stress  = nothing,
+) where {T<:Real}
+
+    σ_min, σ_max = σ_range
+    @assert σ_min > 0 && σ_max > σ_min "σ_range must satisfy 0 < σ_min < σ_max"
+    @assert n_scales >= 1
+
+    # Box extents driven by σ_max so every scale fits inside
+    x_lim = (X[begin] - σ_max, X[end] + σ_max)
+    y_lim = (Y[begin] - σ_max, Y[end] + σ_max)
+    z_lim = (Z[begin] - σ_max, Z[end] + σ_max)
+    V_b   = (x_lim[2] - x_lim[1]) *
+            (y_lim[2] - y_lim[1]) *
+            (z_lim[2] - z_lim[1])
+
+    Ly_box = y_lim[2] - y_lim[1]
+    Lz_box = z_lim[2] - z_lim[1]
+
+    # Log-spaced scales
+    σ_scales = T[σ_min * (σ_max / σ_min)^((m - 1) / max(n_scales - 1, 1))
+                 for m in 1:n_scales]
+
+    # Reference eddy count at σ_max from the standard SEM density formula
+    N_ref = Ly_box * Lz_box / σ_max^2
+
+    # N_m per scale according to the chosen spectrum
+    # The exponent α satisfies: E_m ∝ N_m·σ_m³  →  N_m ∝ σ_m^(target_exp - 3)
+    #   :kolmogorov → E_m ∝ σ^(5/3) → N_m ∝ σ^(-4/3)
+    #   :standard   → E_m ∝ σ       → N_m ∝ σ^(-2)
+    #   :uniform    → E_m = const   → N_m ∝ σ^(-3)
+    α = if energy_spectrum == :kolmogorov
+            T(4 / 3)
+        elseif energy_spectrum == :standard
+            T(2)
+        elseif energy_spectrum == :uniform
+            T(3)
+        else
+            error("Unknown energy_spectrum $energy_spectrum; use :kolmogorov, :standard, or :uniform")
+        end
+
+    N_per_scale = [max(1, Int(round(N_ref * (σ_max / σ_m)^α))) for σ_m in σ_scales]
+    N_total     = sum(N_per_scale)
+
+    eddies = SEMEddies(N_total, T)
+
+    # Assign length scales block-by-block
+    idx = 1
+    for (m, σ_m) in enumerate(σ_scales)
+        for _ in 1:N_per_scale[m]
+            eddies.length_scales[1, idx] = σ_m
+            eddies.length_scales[2, idx] = σ_m
+            eddies.length_scales[3, idx] = σ_m
+            idx += 1
+        end
+    end
+
+    if reynolds_stress === nothing
+        Re = Matrix{T}(I, 3, 3)
+        reynolds_stress = ConstantReynoldsStress(Re)
+    end
+
+    box = VirtualBox{
+        T,
+        typeof(rng),
+        typeof(shape_fun),
+        typeof(eddies),
+        typeof(mean_velocity),
+        typeof(reynolds_stress)
+    }(
+        zero(T),
+        shape_fun,
+        V_b,
+        x_lim,
+        y_lim,
+        z_lim,
+        eddies,
+        rng,
+        mean_velocity,
+        reynolds_stress,
+    )
+    initialize_eddies!(box)
+    return box
+end
+
+# 2-arg convenience (no explicit X vector)
+function VirtualBox(
+    Y::AbstractVector{T},
+    Z::AbstractVector{T},
+    σ_range::NTuple{2,T};
+    n_scales::Int           = 5,
+    energy_spectrum::Symbol = :kolmogorov,
+    shape_fun               = TentFunction(),
+    rng                     = Xoshiro(1234),
+    mean_velocity           = ConstantMeanVelocity(one(T)),
+    reynolds_stress         = nothing,
+) where {T<:Real}
+    X = T[zero(T)]
+    return VirtualBox(X, Y, Z, σ_range;
+                      n_scales=n_scales,
+                      energy_spectrum=energy_spectrum,
+                      shape_fun=shape_fun,
+                      rng=rng,
+                      mean_velocity=mean_velocity,
+                      reynolds_stress=reynolds_stress)
 end
 
 
