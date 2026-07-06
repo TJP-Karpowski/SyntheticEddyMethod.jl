@@ -10,6 +10,11 @@ using Random
 using StaticArrays
 using DelimitedFiles
 using Downloads
+using HDF5
+using Lux
+using Optimisers
+using Zygote
+using ComponentArrays
 
 export DFSEMFunction, TentFunction, StepFunction, TruncatedGaussianFunction
 include("Shapefunctions.jl")
@@ -19,7 +24,8 @@ include("Decomposition.jl")
 
 
 
-export AbstractMeanVelocity, ConstantMeanVelocity, InterpolatedChannelMeanVelocity, mean_velocity
+export AbstractMeanVelocity, ConstantMeanVelocity, InterpolatedChannelMeanVelocity,
+       StepMeanVelocity, mean_velocity
 include("meanVelocityProfile.jl")
 
 
@@ -44,5 +50,29 @@ export moser_channel_reynolds_stress_filename, moser_channel_reynolds_stress_url
 include("Utilities.jl")
 
 include("CustomPrint.jl")
+
+export sample_timeVaryingH5!
+include("H5Export.jl")
+
+# ---------------------------------------------------------------------------
+# Learned Synthetic Eddy Method
+# ---------------------------------------------------------------------------
+export LearnedEddies
+export compute_u_lsem, divergence_lsem
+include("learned/LearnedEddies.jl")
+
+export build_advection_net, build_init_net, sample_eddy_params
+include("learned/Networks.jl")
+
+export LearnedSEMBox, convect_eddies_lsem!
+include("learned/LearnedSEMBox.jl")
+
+export AbstractSEMLoss, ReynoldsStressLoss, DivergenceFreeLoss, MeanVelocityLoss
+export eval_loss, total_loss
+include("learned/Loss.jl")
+
+export train_lsem!, rollout_lsem, presample_noise
+include("learned/Training.jl")
+
 end
 

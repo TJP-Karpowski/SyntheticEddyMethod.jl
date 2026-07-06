@@ -33,6 +33,27 @@ function InterpolatedChannelMeanVelocity(delta::T,
 
     return InterpolatedChannelMeanVelocity{typeof(itp), T}(itp, delta)
 end
-@inline function mean_velocity(model::InterpolatedChannelMeanVelocity, x1, x2, x3, t) 
+@inline function mean_velocity(model::InterpolatedChannelMeanVelocity, x1, x2, x3, t)
    return SVector(model(x2), 0.0, 0.0)
+end
+
+
+"""
+    StepMeanVelocity
+
+Mean velocity that steps from zero to `U_above` at `y_threshold` in the y direction.
+Below the threshold the mean is zero; at or above it the mean is `(U_above, 0, 0)`.
+Useful for near-wall regions where the mean velocity is suppressed.
+"""
+struct StepMeanVelocity{T, VT<:SVector{3,T}} <: AbstractMeanVelocity
+    y_threshold::T
+    U_above::VT
+end
+
+function StepMeanVelocity(y_threshold::T, U_above::T) where {T<:Real}
+    return StepMeanVelocity(y_threshold, SVector{3,T}(U_above, zero(T), zero(T)))
+end
+
+@inline function mean_velocity(model::StepMeanVelocity, _x1, x2, _x3, _t)
+    return x2 < model.y_threshold ? zero(model.U_above) : model.U_above
 end
