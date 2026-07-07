@@ -14,6 +14,7 @@ using HDF5
 using Lux
 using Optimisers
 using Zygote
+using ChainRulesCore
 using ComponentArrays
 
 export DFSEMFunction, TentFunction, StepFunction, TruncatedGaussianFunction
@@ -65,6 +66,7 @@ end
 # ---------------------------------------------------------------------------
 export LearnedEddies
 export compute_u_lsem, divergence_lsem
+export compute_u_lsem_batched, divergence_lsem_batched
 include("learned/LearnedEddies.jl")
 
 export build_advection_net, build_init_net, sample_eddy_params

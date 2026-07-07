@@ -94,8 +94,8 @@ println("Multi-scale box: $(length(box.eddies)) eddies across $n_scales scales "
 # ---------------------------------------------------------------------------
 # Time discretisation
 # ---------------------------------------------------------------------------
-const dt      = 2.5e-6               # s
-const n_steps = 10000
+const dt      = 0.5e-6               # s
+const n_steps = 30000
 
 # ---------------------------------------------------------------------------
 # GPU setup (Metal, Float32)
@@ -197,7 +197,7 @@ box2 = VirtualBox(
     reynolds_stress = reynolds_stress,
 )
 
-n_check = 500
+n_check = 20000
 mid_pt  = Float64[x_inlet, 0.5 * (y_min + y_max), 0.0]
 
 # Single-point GPU arrays for the sanity check
