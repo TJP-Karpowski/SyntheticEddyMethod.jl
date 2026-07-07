@@ -18,7 +18,7 @@ function compute_uSEM!(u, point, box)
 
     pos = box.eddies.positions
     eps = box.eddies.intensities
-    σ   = box.eddy_length_scales
+    length_scales   = box.eddies.length_scales
 
     x1 = point[1]
     x2 = point[2]
@@ -30,9 +30,9 @@ function compute_uSEM!(u, point, box)
         rk2 = x2 - pos[2, i]
         rk3 = x3 - pos[3, i]
 
-        ξ1 = rk1 / σ[1]
-        ξ2 = rk2 / σ[2]
-        ξ3 = rk3 / σ[3]
+        ξ1 = rk1 / length_scales[1, i]
+        ξ2 = rk2 / length_scales[2, i]
+        ξ3 = rk3 / length_scales[3, i]
 
         f = box.shape_fun(ξ1, ξ2, ξ3) 
         q1 = f * eps[1, i]
@@ -43,13 +43,12 @@ function compute_uSEM!(u, point, box)
         u[2] +=  A[2,1] * q1 + A[2,2] * q2 + A[2,3] * q3
         u[3] +=  A[3,1] * q1 + A[3,2] * q2 + A[3,3] * q3
     end
-
-    σ_mean = σ[1] * σ[2] * σ[3]
-    B = sqrt(box.V_b / σ_mean) / sqrt(size(pos, 2))
-    u[1] *= B
-    u[2] *= B
-    u[3] *= B
-    u .+= mean_velocity(box.mean_velocity, x1,x2,x3, box.t)
+    
+    B  = box.B
+    mv = mean_velocity(box.mean_velocity, x1, x2, x3, box.t)
+    u[1] = B * u[1] + mv[1]
+    u[2] = B * u[2] + mv[2]
+    u[3] = B * u[3] + mv[3]
     return u
 end
 
@@ -62,7 +61,7 @@ function compute_uDFSEM!(u, point, box)
 
     pos = box.eddies.positions
     eps = box.eddies.intensities
-    σ   = box.eddy_length_scales
+    length_scales   = box.eddies.length_scales
 
     x1 = point[1]
     x2 = point[2]
@@ -70,18 +69,16 @@ function compute_uDFSEM!(u, point, box)
 
     reynolds_stress_left_vector!(box.reynolds_stress, x1, x2, x3, box.t)
 
-    σ1 = σ[1]
-    σ2 = σ[2]
-    σ3 = σ[3]
+    
 
     for i in axes(pos, 2)
         rk1 = x1 - pos[1, i]
         rk2 = x2 - pos[2, i]
         rk3 = x3 - pos[3, i]
 
-        ξ1 = rk1 / σ1
-        ξ2 = rk2 / σ2
-        ξ3 = rk3 / σ3
+        ξ1 = rk1 / length_scales[1, i]
+        ξ2 = rk2 / length_scales[2, i]
+        ξ3 = rk3 / length_scales[3, i]
 
         rnorm = sqrt(ξ1^2 + ξ2^2 + ξ3^2)
 
@@ -109,14 +106,12 @@ function compute_uDFSEM!(u, point, box)
         end
     end
 
-    σ_mean3 = σ1 * σ2 * σ3
-    B = sqrt(15 * box.V_b / (16 * π * σ_mean3)) / sqrt(size(pos, 2))
-
-    u[1] *= B
-    u[2] *= B
-    u[3] *= B
-
-    u .+= mean_velocity(box.mean_velocity, x1, x2, x3, box.t)
+    # DFSEM normalization differs from SEM by the factor sqrt(15/(16π))
+    B  = box.B * sqrt(eltype(pos)(15) / (16 * eltype(pos)(π)))
+    mv = mean_velocity(box.mean_velocity, x1, x2, x3, box.t)
+    u[1] = B * u[1] + mv[1]
+    u[2] = B * u[2] + mv[2]
+    u[3] = B * u[3] + mv[3]
 
     return u
 end

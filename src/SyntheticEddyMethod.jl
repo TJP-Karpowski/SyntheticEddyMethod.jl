@@ -35,7 +35,7 @@ export ConstantReynoldsStress, AbstractReynoldsStress, reynolds_stress_cholesky_
 include("ReynoldsStress.jl")
 
 
-export VirtualBox, convect_eddies!, initialize_eddies!
+export VirtualBox, convect_eddies!, initialize_eddies!, recompute_B!
 include("Eddies.jl")
 
 
@@ -53,6 +53,12 @@ include("CustomPrint.jl")
 
 export sample_timeVaryingH5!
 include("H5Export.jl")
+
+# KernelAbstractions GPU backend — methods added by ext/KernelAbstractionsExt when loaded
+export compute_snapshot_ka!
+function compute_snapshot_ka!(args...; kwargs...)
+    error("Load KernelAbstractions first: `using KernelAbstractions`")
+end
 
 # ---------------------------------------------------------------------------
 # Learned Synthetic Eddy Method

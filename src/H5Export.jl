@@ -44,7 +44,10 @@ function sample_timeVaryingH5!(
     t0 = Float64(box.t)
     times_vec = [t0 + (step - 1) * Float64(dt) for step in 1:n_steps]
 
-    u            = zeros(eltype(points), 3)
+    # One scratch buffer per thread; thread-safe for ConstantReynoldsStress.
+    # InterpolatedChannelReynoldsStressTensor mutates internal state and is NOT thread-safe.
+    # Use maxthreadid() because Julia 1.11+ internal threads may have ids > nthreads().
+    u_bufs = [zeros(Float64, 3) for _ in 1:Threads.maxthreadid()]
     vel_snapshot = Matrix{Float64}(undef, 3, n_points)
 
     h5open(filename, "w") do f
@@ -56,11 +59,13 @@ function sample_timeVaryingH5!(
                                  dataspace(3, n_points, n_steps))
 
         for step in 1:n_steps
-            for i in 1:n_points
-                compute_fun!(u, view(points, :, i), box)
-                vel_snapshot[1, i] = u[1]
-                vel_snapshot[2, i] = u[2]
-                vel_snapshot[3, i] = u[3]
+            Threads.@threads :static for i in 1:n_points
+                tid = Threads.threadid()
+                pt  = SVector{3, eltype(points)}(points[1, i], points[2, i], points[3, i])
+                compute_fun!(u_bufs[tid], pt, box)
+                vel_snapshot[1, i] = u_bufs[tid][1]
+                vel_snapshot[2, i] = u_bufs[tid][2]
+                vel_snapshot[3, i] = u_bufs[tid][3]
             end
 
             ds_data[:, :, step] = vel_snapshot

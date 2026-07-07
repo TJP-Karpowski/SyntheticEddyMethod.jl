@@ -54,6 +54,7 @@ mutable struct VirtualBox{
     t::T
     shape_fun::SF
     V_b::T
+    B::T    # precomputed normalization sqrt(V_b / mean(σ³)) / sqrt(N)
     x_lim::NTuple{2,T}
     y_lim::NTuple{2,T}
     z_lim::NTuple{2,T}
@@ -62,6 +63,28 @@ mutable struct VirtualBox{
     mean_velocity::MV
     reynolds_stress::RS
 end
+
+function _compute_B(V_b::T, eddies::SEMEddies{T}) where {T}
+    ls = eddies.length_scales
+    N  = size(ls, 2)
+    σ_mean = zero(T)
+    @inbounds for i in 1:N
+        σ_mean += ls[1, i] * ls[2, i] * ls[3, i]
+    end
+    σ_mean /= N
+    return sqrt(V_b / σ_mean) / sqrt(T(N))
+end
+
+"""
+    recompute_B!(box::VirtualBox)
+
+Recompute and cache `box.B` from the current `length_scales`.
+Call this after any operation that modifies eddy sizes.
+Standard `convect_eddies!` keeps scales fixed, so it never needs to call this.
+Dynamic / learned update functions that mutate scales should call this at the end.
+"""
+recompute_B!(box::VirtualBox) = (box.B = _compute_B(box.V_b, box.eddies); box)
+
 #Virtual Box constructor
 """
 If not specified, in the x direction the dimension in from -σ to + σ
@@ -138,6 +161,8 @@ function VirtualBox(
         reynolds_stress = ConstantReynoldsStress(Re)
     end
 
+    B_val = _compute_B(V_b, eddies)
+
     box = VirtualBox{
         T,
         typeof(rng),
@@ -149,6 +174,7 @@ function VirtualBox(
         zero(T),
         shape_fun,
         V_b,
+        B_val,
         x_lim,
         y_lim,
         z_lim,
@@ -250,6 +276,8 @@ function VirtualBox(
         reynolds_stress = ConstantReynoldsStress(Re)
     end
 
+    B_val = _compute_B(V_b, eddies)
+
     box = VirtualBox{
         T,
         typeof(rng),
@@ -261,6 +289,7 @@ function VirtualBox(
         zero(T),
         shape_fun,
         V_b,
+        B_val,
         x_lim,
         y_lim,
         z_lim,
