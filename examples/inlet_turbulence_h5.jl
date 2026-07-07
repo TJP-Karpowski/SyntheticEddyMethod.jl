@@ -39,14 +39,14 @@ const u_rms = U0 * TI           # 0.54 m/s  →  u'^2 = 0.2916 m²/s²
 #   n_scales: number of log-spaced scale levels
 #   energy_spectrum: :kolmogorov → N_m ∝ σ_m^{-4/3} so E_m ∝ σ_m^{5/3}
 # ---------------------------------------------------------------------------
-const σ_min = 0.002             # m  – smallest eddy length scale
-const σ_max = 0.025             # m  – largest  eddy length scale (~10 % of H)
+const σ_min = 0.003             # m  – smallest eddy length scale
+const σ_max = 0.018            # m  – largest  eddy length scale (~10 % of H)
 const n_scales = 6              # discrete scale levels (log-spaced)
 
 # ---------------------------------------------------------------------------
 # Sampling grid on the inlet plane
 # ---------------------------------------------------------------------------
-const ny, nz = 200, 50           # grid resolution; adjust to match OF mesh density
+const ny, nz = 600, 100           # grid resolution; adjust to match OF mesh density
 Y = collect(range(y_min, y_max; length=ny))
 Z = collect(range(z_min, z_max; length=nz))
 
@@ -92,8 +92,8 @@ println("Multi-scale box: $(length(box.eddies)) eddies across $n_scales scales "
 # ---------------------------------------------------------------------------
 # Time discretisation
 # ---------------------------------------------------------------------------
-const dt      = 1e-4            # s  (dt ≈ σ_min / U0 = 2e-4 s is the SEM CFL at smallest scale)
-const n_steps = 500             # total simulation time = n_steps * dt
+const dt      = 2.5e-6            # s  (dt ≈ σ_min / U0 = 2e-4 s is the SEM CFL at smallest scale)
+const n_steps = 10000             # total simulation time = n_steps * dt
 
 # ---------------------------------------------------------------------------
 # Export
@@ -111,7 +111,9 @@ using Statistics
 
 # re-initialise box to reproduce the same sequence
 box2 = VirtualBox(
-    [x_inlet], Y, Z, Float64(σ);
+    [x_inlet], Y, Z, (σ_min, σ_max);
+    n_scales        = n_scales,
+    energy_spectrum = :kolmogorov,
     mean_velocity   = mean_vel,
     reynolds_stress = reynolds_stress,
 )
