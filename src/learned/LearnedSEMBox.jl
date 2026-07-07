@@ -22,6 +22,7 @@ mutable struct LearnedSEMBox{
     x_lim::NTuple{2,T}
     y_lim::NTuple{2,T}
     z_lim::NTuple{2,T}
+    σ_lim::NTuple{2,T}  # (σ_min, σ_max) — scale clamp bounds for advance step
     V_b::T
     δ::T          # reference length (half-channel height, BL thickness, …)
     eddies::ED
@@ -97,12 +98,12 @@ function LearnedSEMBox(
     ps_init = Lux.fmap(x -> x isa AbstractArray ? T.(x) : x, ps_init)
 
     # Initialise eddy scales — single-scale or multi-scale Kolmogorov cascade
-    scale_levels = if n_scales > 1
-        σ_lo = something(σ_min, σ_y / 4)
-        σ_hi = something(σ_max, σ_y)
-        _kolmogorov_scale_levels(N_eddies, n_scales, σ_lo, σ_hi, T)
+    σ_lo, σ_hi, scale_levels = if n_scales > 1
+        lo = something(σ_min, σ_y / 4)
+        hi = something(σ_max, σ_y)
+        lo, hi, _kolmogorov_scale_levels(N_eddies, n_scales, lo, hi, T)
     else
-        fill((σ_y, σ_y, σ_z), N_eddies)   # single scale for all eddies
+        σ_y / 4, σ_y, fill((σ_y, σ_y, σ_z), N_eddies)
     end
 
     # Initialise eddy state (uniform random positions; training will shape the distribution)
@@ -123,7 +124,7 @@ function LearnedSEMBox(
     box = LearnedSEMBox{T, typeof(rng), typeof(eddies),
                         typeof(mean_velocity), typeof(reynolds_stress),
                         typeof(adv_net), typeof(init_net)}(
-        zero(T), x_lim, y_lim, z_lim, V_b, δ,
+        zero(T), x_lim, y_lim, z_lim, (T(σ_lo), T(σ_hi)), V_b, δ,
         eddies, mean_velocity, reynolds_stress,
         adv_net, init_net, rng,
     )
@@ -202,12 +203,11 @@ function convect_eddies_lsem!(box::LearnedSEMBox{T}, ps, st, dt::Real) where {T}
     @inbounds for k in axes(pos, 2)
         y_k, z_k = pos[2,k], pos[3,k]
 
-        # --- advection network input (8 features) ---
+        # --- advection network input (5 features) ---
         log_σx = log(max(scl[1,k], T(1e-6)) / σ_ref)
         log_σy = log(max(scl[2,k], T(1e-6)) / σ_ref)
         log_σz = log(max(scl[3,k], T(1e-6)) / σ_ref)
-        in_adv  = reshape(SVector{8,T}(y_k/δ, z_k/L_z, log_σx, log_σy, log_σz,
-                                        amp[1,k], amp[2,k], amp[3,k]), 8, 1)
+        in_adv  = reshape(SVector{5,T}(y_k/δ, z_k/L_z, log_σx, log_σy, log_σz), 5, 1)
         out_adv, st_adv = Lux.apply(box.adv_net, in_adv, ps.adv, st_adv)
 
         Δy   = T(dt) * out_adv[1,1]
@@ -222,9 +222,10 @@ function convect_eddies_lsem!(box::LearnedSEMBox{T}, ps, st, dt::Real) where {T}
         pos[2,k]  = clamp(y_k + Δy, y_min, y_max)
         pos[3,k]  = clamp(z_k + Δz, z_min, z_max)
 
-        scl[1,k]  = max(scl[1,k] * exp(Δlσx), T(1e-6))
-        scl[2,k]  = max(scl[2,k] * exp(Δlσy), T(1e-6))
-        scl[3,k]  = max(scl[3,k] * exp(Δlσz), T(1e-6))
+        σ_lo, σ_hi = box.σ_lim
+        scl[1,k]  = clamp(scl[1,k] * exp(Δlσx), T(σ_lo), T(σ_hi))
+        scl[2,k]  = clamp(scl[2,k] * exp(Δlσy), T(σ_lo), T(σ_hi))
+        scl[3,k]  = clamp(scl[3,k] * exp(Δlσz), T(σ_lo), T(σ_hi))
 
         # --- re-initialise eddies that left the box ---
         if pos[1,k] > x_max

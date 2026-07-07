@@ -1,11 +1,11 @@
 """
-    build_advection_net(; hidden=32, input_dim=8) -> Lux.Chain
+    build_advection_net(; hidden=32, input_dim=5) -> Lux.Chain
 
 Small MLP that predicts per-timestep corrections to each eddy's transverse position and
 log-scales from its current normalised state.
 
-Input features (8 by default):
-  [y_k/δ, z_k/L_z, log(σ_kx/σ_ref), log(σ_ky/σ_ref), log(σ_kz/σ_ref), a_k1, a_k2, a_k3]
+Input features (5):
+  [y_k/δ, z_k/L_z, log(σ_kx/σ_ref), log(σ_ky/σ_ref), log(σ_kz/σ_ref)]
 
 Output (5):
   [Δy_k, Δz_k, Δlog σ_kx, Δlog σ_ky, Δlog σ_kz]  (multiplied by dt in the advance step)
@@ -13,9 +13,11 @@ Output (5):
 x-advection is always handled physically: x_k += dt·U(y_k). The output is scaled by 0.1 at
 initialisation to encourage small corrections early in training.
 
-To accommodate local velocity field input (for future CFD coupling) set `input_dim=11`.
+Amplitude is intentionally excluded from the input: position/scale dynamics are independent
+of amplitude, and including raw amplitudes caused gradient instability when amp_init_scale
+was large (∂L/∂ps_init coupled through adv_net amplified gradient updates).
 """
-function build_advection_net(; hidden::Int=32, input_dim::Int=8)
+function build_advection_net(; hidden::Int=32, input_dim::Int=5)
     return Lux.Chain(
         Lux.Dense(input_dim => hidden, tanh),
         Lux.Dense(hidden   => hidden, tanh),

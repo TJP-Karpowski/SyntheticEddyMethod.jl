@@ -10,7 +10,7 @@
 #   velocities — u⁺ = u/u_τ
 #   time       — t⁺ = t · u_τ / δ
 #
-# Expected runtime: ~60–120 min for 300 epochs on a modern CPU.
+# Expected runtime: ~3–5 hr for 300 epochs on a modern CPU (T_sim=60 + T_warmup per epoch).
 # Reduce N_EDDIES / T_SIM / EPOCHS for a quick smoke-test.
 #
 # Metal GPU (Apple Silicon):
@@ -51,8 +51,8 @@ const HIDDEN    = 32          # MLP hidden width
 const DT_PHYS = 0.02          # physical reference timestep [s]
 const DT      = DT_PHYS * U_TAU / DELTA   # ≈ 9.18e-4  (wall time units)
 
-const T_SIM    = 20           # rollout steps per gradient update
-const TRUNC    = 10           # truncated-BPTT window (< T_SIM → less memory)
+const T_SIM    = 60           # rollout steps per gradient update  (≥ 3 × n_transit)
+const TRUNC    = 20           # truncated-BPTT window — 1 full transit keeps gradients live
 const EPOCHS   = 300          # gradient updates
 const LR       = 1e-2         # Adam learning rate
 const SEED     = 42
@@ -104,7 +104,7 @@ box, ps, st = LearnedSEMBox(
     n_scales        = N_SCALES,
     σ_min           = SIGMA_MIN,
     σ_max           = SIGMA_MAX,
-    amp_init_scale  = 5.0,   # u⁺ scale: near-wall R11_SEM target std_a ≈ 9; start at 5 (60 epochs to converge)
+    amp_init_scale  = 20.0,  # u⁺ scale: start below DNS everywhere; network learns y-dependent profile
     mean_velocity   = mean_vel,
     reynolds_stress = rs_target,
     rng             = Xoshiro(SEED),
@@ -132,8 +132,8 @@ y_plus_eval = round.(Int, exp.(range(log(5.0), log(float(RE_TAU) - 100); length=
 y_eval_pos  = [1.0 - yp / RE_TAU for yp in y_plus_eval]  # positive half only
 y_eval      = vcat(-reverse(y_eval_pos), y_eval_pos)      # symmetric
 
-N_Z_EVAL = 6
-z_eval   = collect(range(-2.5, 2.5, N_Z_EVAL))
+N_Z_EVAL = 41
+z_eval   = collect(range(-1.0, 1.0, N_Z_EVAL))  # spacing = 0.05δ = σ_min → resolves smallest eddies
 
 inlet_pts = zeros(Float64, 3, length(y_eval) * N_Z_EVAL)
 let idx = 1
@@ -276,7 +276,12 @@ err11_before = mean(abs.(filter(isfinite, stats_before.R11 .- R11_tgt)) ./
 # 7.  Training
 # ------------------------------------------------------------------------------
 
-println("\nTraining for $EPOCHS epochs (T_sim=$T_SIM, trunc=$TRUNC, Δt⁺=$(round(DT,sigdigits=3)), lr=$LR) …")
+# Warm-up budget: 2 × transit time ensures every eddy cycles through the network
+# at least twice before the gradient window, so no random initial amplitudes
+# pollute the gradient tape.
+T_WARMUP_TRAIN = 2 * n_transit
+
+println("\nTraining for $EPOCHS epochs (T_sim=$T_SIM, trunc=$TRUNC, warmup=$T_WARMUP_TRAIN, Δt⁺=$(round(DT,sigdigits=3)), lr=$LR) …")
 flush(stdout)
 
 # Metal GPU: uncomment and set DEVICE = Lux.gpu_device()
@@ -292,6 +297,8 @@ ps_trained = train_lsem!(
     epochs         = EPOCHS,
     lr             = LR,
     truncate_every = TRUNC,
+    T_warmup       = T_WARMUP_TRAIN,
+    clip_grad_norm = 1.0,
     device         = DEVICE,
     callback       = (epoch, loss, _) -> begin
         push!(loss_history, loss)
@@ -477,7 +484,7 @@ md = """
 | N_eddies | $N_EDDIES across $N_SCALES Kolmogorov scale levels |
 | Scale range | $(SIGMA_MIN)–$(SIGMA_MAX) δ  ($(round(Int, SIGMA_MIN*RE_TAU))–$(round(Int, SIGMA_MAX*RE_TAU)) wall units) |
 | Hidden width | $HIDDEN |
-| T_sim | $T_SIM (truncated BPTT window: $TRUNC) |
+| T_sim | $T_SIM (truncated BPTT window: $TRUNC, warmup: $T_WARMUP_TRAIN) |
 | Δt⁺ | $(round(DT, sigdigits=3)) wall time units |
 | Epochs | $EPOCHS |
 | Learning rate | $LR |

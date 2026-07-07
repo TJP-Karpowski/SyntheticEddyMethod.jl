@@ -31,10 +31,11 @@ function advance_step_lsem(
     y_min, y_max = box_meta.y_lim
     z_min, z_max = box_meta.z_lim
     x_min, x_max = box_meta.x_lim
+    σ_min_clamp, σ_max_clamp = box_meta.σ_lim
     σ_ref = (y_max - y_min) / T(10)
     t     = box_meta.t
 
-    # Build advection network input for all eddies: 8×N matrix (on same device as positions)
+    # Build advection network input: 5×N  [y/δ, z/Lz, log_σx, log_σy, log_σz]
     log_σx = log.(max.(scales[1:1,:], T(1e-6)) ./ σ_ref)
     log_σy = log.(max.(scales[2:2,:], T(1e-6)) ./ σ_ref)
     log_σz = log.(max.(scales[3:3,:], T(1e-6)) ./ σ_ref)
@@ -42,8 +43,7 @@ function advance_step_lsem(
         positions[2:2,:] ./ δ,
         positions[3:3,:] ./ L_z,
         log_σx, log_σy, log_σz,
-        amplitudes,
-    )  # 8×N
+    )  # 5×N
 
     out_adv, st_adv_new = Lux.apply(adv_net, in_adv, ps_adv, st_adv)  # 5×N
 
@@ -63,10 +63,10 @@ function advance_step_lsem(
     y_new = clamp.(positions[2:2,:] .+ dt .* out_adv[1:1,:], y_min, y_max)
     z_new = clamp.(positions[3:3,:] .+ dt .* out_adv[2:2,:], z_min, z_max)
 
-    # Updated scales (multiplicative update in log space)
-    scl_x_new = max.(scales[1:1,:] .* exp.(dt .* out_adv[3:3,:]), T(1e-6))
-    scl_y_new = max.(scales[2:2,:] .* exp.(dt .* out_adv[4:4,:]), T(1e-6))
-    scl_z_new = max.(scales[3:3,:] .* exp.(dt .* out_adv[5:5,:]), T(1e-6))
+    # Updated scales: multiplicative in log space, clamped to [σ_min, σ_max]
+    scl_x_new = clamp.(scales[1:1,:] .* exp.(dt .* out_adv[3:3,:]), T(σ_min_clamp), T(σ_max_clamp))
+    scl_y_new = clamp.(scales[2:2,:] .* exp.(dt .* out_adv[4:4,:]), T(σ_min_clamp), T(σ_max_clamp))
+    scl_z_new = clamp.(scales[3:3,:] .* exp.(dt .* out_adv[5:5,:]), T(σ_min_clamp), T(σ_max_clamp))
 
     # Re-initialisation: move pre-sampled CPU noise to device (inside ignore — zero gradient)
     noise_a_d, noise_σ_d, y_rand_row, z_rand_row = ChainRulesCore.ignore_derivatives() do
@@ -128,7 +128,7 @@ function rollout_lsem(box::LearnedSEMBox{T}, ps, st, inlet_points, dt::T,
     st_adv  = st.adv
     st_init = st.init
 
-    box_meta = (δ=box.δ, x_lim=box.x_lim, y_lim=box.y_lim, z_lim=box.z_lim, t=box.t)
+    box_meta = (δ=box.δ, x_lim=box.x_lim, y_lim=box.y_lim, z_lim=box.z_lim, σ_lim=box.σ_lim, t=box.t)
 
     u_buf = Zygote.Buffer(Vector{SVector{3,T}}[], T_sim)
 
@@ -187,9 +187,15 @@ by differentiating through a `T_sim`-step rollout with Zygote and updating `ps` 
 - `T_sim`         : rollout length per gradient step
 - `epochs`        : number of gradient steps
 - `lr`            : Adam learning rate
-- `truncate_every`: if > 0, use truncated BPTT with windows of this length (saves memory)
-- `device`        : device function, e.g. `Lux.gpu_device()` for Metal/CUDA, `identity` (default) for CPU
-- `callback`      : optional `(epoch, loss_val::Float64, ps) -> nothing` called each epoch
+- `truncate_every`  : if > 0, use truncated BPTT with windows of this length (saves memory)
+- `T_warmup`        : steps to advance `box.eddies` via `convect_eddies_lsem!` before each
+                      gradient rollout (outside the tape). Set to ≥ `n_transit` so all eddies
+                      are network-reinitialised before the gradient window begins. Without
+                      warmup, random initial amplitudes dominate the loss and block gradient
+                      flow to `ps_init`.
+- `clip_grad_norm`  : if finite, clip the global gradient norm to this value before each Adam update (default `Inf` = no clipping). Set to 1.0–5.0 to prevent TBPTT gradient spikes.
+- `device`          : device function, e.g. `Lux.gpu_device()` for Metal/CUDA, `identity` (default) for CPU
+- `callback`        : optional `(epoch, loss_val::Float64, ps) -> nothing` called each epoch
 
 Returns updated `ps` on CPU (moved back from device if necessary).
 
@@ -218,6 +224,8 @@ function train_lsem!(
     epochs::Int         = 200,
     lr::Real            = 1e-3,
     truncate_every::Int = 0,
+    T_warmup::Int       = 0,
+    clip_grad_norm::Real = Inf,
     device              = identity,
     callback            = nothing,
 ) where {T}
@@ -236,6 +244,19 @@ function train_lsem!(
     inlet_pts_d = device(T.(inlet_points))
 
     for epoch in 1:epochs
+        # Warm up box state outside the gradient tape.
+        # Without this, every epoch re-starts from the same random initial amplitudes,
+        # which carry no gradient to ps_init. After T_warmup ≥ n_transit steps all
+        # eddies have been network-reinitialised, so the gradient rollout below sees
+        # only network-controlled amplitudes and gets a clean, unbiased signal.
+        if T_warmup > 0
+            let ps_h = Lux.cpu_device()(ps_d)
+                for _ in 1:T_warmup
+                    convect_eddies_lsem!(box, ps_h, st, dt_T)
+                end
+            end
+        end
+
         all_noise = presample_noise(rng_train, N, T_sim, T)
 
         loss_val, grads = Zygote.withgradient(ps_d) do ps_
@@ -249,7 +270,7 @@ function train_lsem!(
             st_adv   = st.adv
             st_init  = st.init
             box_meta = (δ=box.δ, x_lim=box.x_lim, y_lim=box.y_lim,
-                        z_lim=box.z_lim, t=box.t)
+                        z_lim=box.z_lim, σ_lim=box.σ_lim, t=box.t)
 
             step = 1
             while step <= T_sim
@@ -288,7 +309,14 @@ function train_lsem!(
             total
         end
 
-        opt_state, ps_d = Optimisers.update!(opt_state, ps_d, grads[1])
+        grad = grads[1]
+        if isfinite(clip_grad_norm)
+            gnorm = sqrt(sum(abs2, grad))
+            if gnorm > T(clip_grad_norm)
+                grad = grad .* T(clip_grad_norm / gnorm)
+            end
+        end
+        opt_state, ps_d = Optimisers.update!(opt_state, ps_d, grad)
 
         # Convert 0-dim device scalar to host Float64 for logging
         loss_scalar = isa(loss_val, AbstractArray) ? Float64(Array(loss_val)[]) : Float64(loss_val)
