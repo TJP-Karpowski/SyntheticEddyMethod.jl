@@ -169,8 +169,8 @@ h5open(output_file, "w") do f
 
         if step % 1000 == 0
             elapsed = time() - t_wall
-            @printf "  step %5d / %5d  (%.1f s elapsed, %.2f ms/step)\n" \
-                step n_steps elapsed (elapsed / step * 1000)
+            @printf("  step %5d / %5d  (%.1f s elapsed, %.2f ms/step)\n",
+                    step, n_steps, elapsed, elapsed / step * 1000)
         end
     end
 end
@@ -179,7 +179,13 @@ println("Done in ", round(time() - t_wall; digits = 1), " s")
 println("Written to: ", output_file)
 
 # ---------------------------------------------------------------------------
-# Quick sanity check: TI from a time series at the domain centre
+# Quick sanity check: TI from a GPU time series at the domain centre
+#
+# convect_eddies! always runs on the CPU: it uses box.rng (a CPU RNG), writes
+# into box.eddies.positions (a CPU Matrix{Float64}), and dispatches Julia
+# functions that are not compiled for Metal.  It is also O(N_eddies) ≈ 1850
+# operations per step — tiny compared to the O(N_eddies × N_pts) snapshot —
+# so keeping it on the CPU has no meaningful impact on throughput.
 # ---------------------------------------------------------------------------
 using Statistics
 
@@ -192,17 +198,42 @@ box2 = VirtualBox(
 )
 
 n_check = 500
-u_hist  = [zeros(3) for _ in 1:n_check]
-mid_pt  = [x_inlet, 0.5 * (y_min + y_max), 0.0]
+mid_pt  = Float64[x_inlet, 0.5 * (y_min + y_max), 0.0]
 
-for t in 1:n_check
-    compute_uSEM!(u_hist[t], mid_pt, box2)
-    convect_eddies!(box2, dt)
+# Single-point GPU arrays for the sanity check
+mid_pt_f32 = Float32.(reshape(mid_pt, 3, 1))
+u_mean_mid = let mv = mean_velocity(mean_vel, mid_pt[1], mid_pt[2], mid_pt[3], 0.0)
+    Float32[mv[1]; mv[2]; mv[3];;]   # 3×1 Float32 matrix
 end
 
-u_mean_check = mean(v[1] for v in u_hist)
-u_fluc_check = std(v[1] for v in u_hist)
-TI_meas      = u_fluc_check / U0
+ls_d2      = MtlArray(Float32.(box2.eddies.length_scales))
+pts_mid_d  = MtlArray(mid_pt_f32)
+umean_mid_d = MtlArray(u_mean_mid)
+vel_mid_d  = MtlArray{Float32}(undef, 3, 1)
+pos_d2     = MtlArray(Float32.(box2.eddies.positions))
+eps_d2     = MtlArray(box2.eddies.intensities)
+pos_f32_2  = Matrix{Float32}(undef, 3, length(box2.eddies))
+vel_mid_buf = zeros(Float32, 3, 1)
 
-@printf "Measured TI at domain centre: %.2f %%  (target %.2f %%)\n" (TI_meas * 100) (TI * 100)
-@printf "Measured Ux mean:             %.3f m/s (target %.3f m/s)\n" u_mean_check U0
+u1_hist = zeros(Float32, n_check)
+
+for t in 1:n_check
+    compute_snapshot_ka!(vel_mid_d, pos_d2, eps_d2, ls_d2, pts_mid_d, umean_mid_d, box2, backend)
+    copyto!(vel_mid_buf, vel_mid_d)
+    u1_hist[t] = vel_mid_buf[1, 1]
+
+    # convect_eddies! runs on CPU (see note above), then updated arrays are re-uploaded
+    convect_eddies!(box2, dt)
+    pos_f32_2 .= box2.eddies.positions
+    copyto!(pos_d2, pos_f32_2)
+    copyto!(eps_d2, box2.eddies.intensities)
+end
+
+u_mean_check = mean(u1_hist)
+u_fluc_check = std(u1_hist)
+TI_meas      = u_fluc_check / Float32(U0)
+
+@printf("Measured TI at domain centre: %.2f %%  (target %.2f %%)\n",
+        TI_meas * 100, TI * 100)
+@printf("Measured Ux mean:             %.3f m/s (target %.3f m/s)\n",
+        u_mean_check, U0)
