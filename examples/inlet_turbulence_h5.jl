@@ -11,19 +11,41 @@ Flow:
     the mean is zero (near-wall modelling region with no-slip imposed on the mean).
   - Isotropic turbulence with TI = 5.4% throughout the full domain.
 
-GPU path: uses KernelAbstractions + Metal (Apple Silicon).
-  - Eddy loop runs on the GPU in Float32.
-  - convect_eddies! runs on the CPU after each snapshot; updated positions are
-    re-uploaded to the GPU.
+GPU path: uses KernelAbstractions — backend is auto-detected at startup.
+  - CUDA  (cluster/Linux):  requires CUDA.jl   in the active Julia environment.
+  - Metal (Apple Silicon):  requires Metal.jl   in the active Julia environment.
+  - CPU fallback:           used when neither GPU package is loadable.
+  - Eddy loop runs on the GPU in Float32; convect_eddies! runs on the CPU and
+    updated positions are re-uploaded each step.
   - Mean velocities are precomputed once on the CPU (they are time-independent).
 """
 
 using SyntheticEddyMethod
-using Metal
 using Printf
 using HDF5
 using CairoMakie
 using FFTW
+
+# ---------------------------------------------------------------------------
+# GPU backend — auto-detected: CUDA → Metal → CPU
+# CUDABackend / MetalBackend / CPU are from KernelAbstractions (already loaded).
+# CuArray / MtlArray come from CUDA.jl / Metal.jl loaded conditionally below.
+# ---------------------------------------------------------------------------
+const _CUDA_OK  = !isnothing(Base.find_package("CUDA"))
+const _METAL_OK = !isnothing(Base.find_package("Metal"))
+_CUDA_OK                && @eval using CUDA
+(_METAL_OK && !_CUDA_OK) && @eval using Metal
+
+const (gpu_array, backend) = if _CUDA_OK
+    println("GPU backend: CUDA")
+    (x -> CuArray(x),  CUDABackend())
+elseif _METAL_OK
+    println("GPU backend: Metal")
+    (x -> MtlArray(x), MetalBackend())
+else
+    println("GPU backend: CPU (no CUDA or Metal found)")
+    (identity,          CPU())
+end
 
 # ---------------------------------------------------------------------------
 # Geometry
@@ -100,7 +122,7 @@ const dt      = 0.5e-6               # s
 const n_steps = 30000
 
 # ---------------------------------------------------------------------------
-# GPU setup (Metal, Float32)
+# GPU setup (Float32)
 # ---------------------------------------------------------------------------
 # Mean velocity at each sampling point is time-independent for StepMeanVelocity,
 # so it is precomputed once on the CPU and uploaded to the GPU.
@@ -114,20 +136,19 @@ u_mean_f32 = let m = zeros(Float32, 3, n_points)
     m
 end
 
-backend  = MetalBackend()
 N_eddies = length(box.eddies)
 
 # Static GPU arrays — uploaded once; these never change.
 # length_scales and pts are fixed for the whole simulation.
-ls_d     = MtlArray(Float32.(box.eddies.length_scales))
-pts_d    = MtlArray(Float32.(points))
-u_mean_d = MtlArray(u_mean_f32)
-vel_d    = MtlArray{Float32}(undef, 3, n_points)
+ls_d     = gpu_array(Float32.(box.eddies.length_scales))
+pts_d    = gpu_array(Float32.(points))
+u_mean_d = gpu_array(u_mean_f32)
+vel_d    = similar(pts_d, Float32, 3, n_points)
 
 # Dynamic GPU arrays — re-uploaded after each convect_eddies! call.
 # Scales never change (convect_eddies! only moves positions), so ls_d stays valid.
-pos_d    = MtlArray(Float32.(box.eddies.positions))
-eps_d    = MtlArray(box.eddies.intensities)   # Int8, no precision loss
+pos_d    = gpu_array(Float32.(box.eddies.positions))
+eps_d    = gpu_array(box.eddies.intensities)   # Int8, no precision loss
 
 # CPU staging buffers (avoid per-step heap allocation)
 pos_f32  = Matrix{Float32}(undef, 3, N_eddies)  # position conversion buffer
@@ -138,7 +159,7 @@ vel_f64  = Matrix{Float64}(undef, 3, n_points)  # Float32 → Float64 for HDF5
 # Export
 # ---------------------------------------------------------------------------
 output_file = joinpath(@__DIR__, "inlet_turbulence.h5")
-println("Sampling $(n_steps) snapshots on $(n_points) points (Metal GPU, Float32) …")
+println("Sampling $(n_steps) snapshots on $(n_points) points (GPU Float32) …")
 
 t_wall = time()
 
@@ -183,11 +204,10 @@ println("Written to: ", output_file)
 # ---------------------------------------------------------------------------
 # Quick sanity check: TI from a GPU time series at the domain centre
 #
-# convect_eddies! always runs on the CPU: it uses box.rng (a CPU RNG), writes
-# into box.eddies.positions (a CPU Matrix{Float64}), and dispatches Julia
-# functions that are not compiled for Metal.  It is also O(N_eddies) ≈ 1850
-# operations per step — tiny compared to the O(N_eddies × N_pts) snapshot —
-# so keeping it on the CPU has no meaningful impact on throughput.
+# convect_eddies! always runs on the CPU: it uses box.rng (a CPU RNG) and
+# writes into box.eddies.positions (a CPU Matrix{Float64}).  It is also
+# O(N_eddies) ≈ 1850 operations per step — tiny compared to the
+# O(N_eddies × N_pts) snapshot — so keeping it on the CPU has no impact.
 # ---------------------------------------------------------------------------
 using Statistics
 
@@ -208,12 +228,12 @@ u_mean_mid = let mv = mean_velocity(mean_vel, mid_pt[1], mid_pt[2], mid_pt[3], 0
     Float32[mv[1]; mv[2]; mv[3];;]   # 3×1 Float32 matrix
 end
 
-ls_d2      = MtlArray(Float32.(box2.eddies.length_scales))
-pts_mid_d  = MtlArray(mid_pt_f32)
-umean_mid_d = MtlArray(u_mean_mid)
-vel_mid_d  = MtlArray{Float32}(undef, 3, 1)
-pos_d2     = MtlArray(Float32.(box2.eddies.positions))
-eps_d2     = MtlArray(box2.eddies.intensities)
+ls_d2       = gpu_array(Float32.(box2.eddies.length_scales))
+pts_mid_d   = gpu_array(mid_pt_f32)
+umean_mid_d = gpu_array(u_mean_mid)
+vel_mid_d   = similar(pts_mid_d, Float32, 3, 1)
+pos_d2      = gpu_array(Float32.(box2.eddies.positions))
+eps_d2      = gpu_array(box2.eddies.intensities)
 pos_f32_2  = Matrix{Float32}(undef, 3, length(box2.eddies))
 vel_mid_buf = zeros(Float32, 3, 1)
 
